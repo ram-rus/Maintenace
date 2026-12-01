@@ -1,0 +1,430 @@
+{
+  "entities": {
+    "AuthorizedUser": {
+      "title": "AuthorizedUser",
+      "description": "Pengguna yang diizinkan mengakses data armada MMS beserta perannya.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200,
+          "description": "Alamat email Google terdaftar (huruf kecil)."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Nama pengguna."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["Admin", "Input", "Lihat"],
+          "description": "Peran akses pengguna."
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Status aktif akses pengguna."
+        },
+        "lastLoginAt": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Waktu login terakhir pengguna."
+        },
+        "createdAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdBy": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "updatedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 200
+        }
+      },
+      "required": ["email", "role", "active", "createdAt", "createdBy"]
+    },
+    "FleetUnit": {
+      "title": "FleetUnit",
+      "description": "Unit kendaraan armada PT Mandiri Makmur Sempurna.",
+      "type": "object",
+      "properties": {
+        "noPol": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 24,
+          "pattern": "^[A-Z0-9 ]+$",
+          "description": "Nomor polisi huruf kapital tanpa spasi berlebih."
+        },
+        "sopir": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Nama sopir."
+        },
+        "tipe": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Tipe armada (WB, CDD, CDE, GRANMAX, FUSO, CDD LONG, dll)."
+        },
+        "merkType": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Merk dan tipe kendaraan."
+        },
+        "tahun": {
+          "type": "integer",
+          "description": "Tahun pembuatan."
+        },
+        "aktif": {
+          "type": "boolean",
+          "description": "Status aktif atau nonaktif."
+        },
+        "odometerBerfungsi": {
+          "type": "boolean",
+          "description": "Apakah odometer unit berfungsi."
+        },
+        "jenisCairan": {
+          "type": "string",
+          "enum": ["Coolant", "Air Biasa"],
+          "description": "Jenis cairan pendingin unit."
+        },
+        "bilasRadiatorIntervalBulan": {
+          "type": "number",
+          "description": "Interval bilas radiator opsional dalam bulan untuk unit Air Biasa."
+        },
+        "bilasRadiatorTerakhir": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "Tanggal bilas radiator terakhir (YYYY-MM-DD)."
+        },
+        "customIntervals": {
+          "type": "object",
+          "description": "Override interval per jenis servis pada unit ini."
+        },
+        "rata2KmPerHari": {
+          "type": "number",
+          "description": "Rata-rata KM per hari per unit."
+        },
+        "currentKm": {
+          "type": "number",
+          "description": "Nilai KM terbaru."
+        },
+        "currentKmDate": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "Tanggal pembacaan KM terbaru (YYYY-MM-DD)."
+        },
+        "isDeleted": {
+          "type": "boolean",
+          "description": "Penanda soft delete."
+        },
+        "deletedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "deletedBy": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdBy": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "updatedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 200
+        }
+      },
+      "required": ["noPol", "tipe", "aktif", "odometerBerfungsi", "jenisCairan", "isDeleted", "createdAt", "updatedAt"]
+    },
+    "ServiceType": {
+      "title": "ServiceType",
+      "description": "Definisi jenis servis berkala beserta interval dan ambang batas.",
+      "type": "object",
+      "properties": {
+        "nama": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "slug": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "intervalKm": {
+          "type": "number"
+        },
+        "intervalBulan": {
+          "type": "number"
+        },
+        "batasWaspada": {
+          "type": "number"
+        },
+        "batasSegera": {
+          "type": "number"
+        },
+        "isCore": {
+          "type": "boolean"
+        },
+        "urutan": {
+          "type": "integer"
+        },
+        "isDeleted": {
+          "type": "boolean"
+        },
+        "deletedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "deletedBy": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "updatedAt": {
+          "type": "string",
+          "maxLength": 64
+        }
+      },
+      "required": ["nama", "batasWaspada", "batasSegera", "isCore", "isDeleted", "createdAt", "updatedAt"]
+    },
+    "ServiceLog": {
+      "title": "ServiceLog",
+      "description": "Catatan riwayat servis Ganti atau Tambah untuk unit armada.",
+      "type": "object",
+      "properties": {
+        "unitId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "noPol": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 24
+        },
+        "serviceTypeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "serviceTypeName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "tanggal": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "kmSaatServis": {
+          "type": "number"
+        },
+        "jenisKegiatan": {
+          "type": "string",
+          "enum": ["Ganti", "Tambah", "Bilas"]
+        },
+        "itemDitambahkan": {
+          "type": "string",
+          "enum": ["Coolant", "Air Biasa", "Oli"]
+        },
+        "jumlahLiter": {
+          "type": "number"
+        },
+        "catatan": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "dicatatOleh": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "isDeleted": {
+          "type": "boolean"
+        },
+        "deletedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "deletedBy": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "updatedAt": {
+          "type": "string",
+          "maxLength": 64
+        }
+      },
+      "required": ["unitId", "noPol", "serviceTypeId", "serviceTypeName", "tanggal", "jenisKegiatan", "dicatatOleh", "isDeleted", "createdAt"]
+    },
+    "OdometerLog": {
+      "title": "OdometerLog",
+      "description": "Riwayat pembacaan odometer per unit.",
+      "type": "object",
+      "properties": {
+        "unitId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "noPol": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 24
+        },
+        "km": {
+          "type": "number"
+        },
+        "tanggal": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "sumber": {
+          "type": "string",
+          "enum": ["manual", "impor", "servis"]
+        },
+        "dicatatOleh": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "isDeleted": {
+          "type": "boolean"
+        },
+        "deletedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "deletedBy": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "string",
+          "maxLength": 64
+        }
+      },
+      "required": ["unitId", "noPol", "km", "tanggal", "sumber", "dicatatOleh", "isDeleted", "createdAt"]
+    },
+    "FleetSettings": {
+      "title": "FleetSettings",
+      "description": "Pengaturan global parameter armada MMS.",
+      "type": "object",
+      "properties": {
+        "leakThresholdCount": {
+          "type": "integer"
+        },
+        "leakThresholdDays": {
+          "type": "integer"
+        },
+        "defaultKmPerDay": {
+          "type": "number"
+        },
+        "defaultWaspadaPct": {
+          "type": "number"
+        },
+        "defaultSegeraPct": {
+          "type": "number"
+        },
+        "customUnitTypes": {
+          "type": "object"
+        },
+        "updatedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 200
+        }
+      },
+      "required": ["leakThresholdCount", "leakThresholdDays", "defaultKmPerDay", "defaultWaspadaPct", "defaultSegeraPct"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Catatan audit perubahan data armada.",
+      "type": "object",
+      "properties": {
+        "actorEmail": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "actorUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "action": {
+          "type": "string",
+          "enum": ["CREATE", "UPDATE", "SOFT_DELETE", "IMPORT", "EXPORT"]
+        },
+        "entityType": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "entityId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "timestamp": {
+          "type": "string",
+          "maxLength": 64
+        }
+      },
+      "required": ["actorEmail", "actorUid", "action", "entityType", "entityId", "summary", "timestamp"]
+    }
+  },
+  "firestore": {
+    "/authorized_users/{emailKey}": {
+      "schema": { "$ref": "#/entities/AuthorizedUser" },
+      "description": "Daftar email terdaftar dan perannya (Admin, Input, Lihat)."
+    },
+    "/units/{unitId}": {
+      "schema": { "$ref": "#/entities/FleetUnit" },
+      "description": "Data unit kendaraan armada bersama."
+    },
+    "/service_types/{serviceTypeId}": {
+      "schema": { "$ref": "#/entities/ServiceType" },
+      "description": "Jenis servis yang dipantau."
+    },
+    "/service_logs/{logId}": {
+      "schema": { "$ref": "#/entities/ServiceLog" },
+      "description": "Riwayat servis Ganti dan Tambah."
+    },
+    "/odometer_logs/{logId}": {
+      "schema": { "$ref": "#/entities/OdometerLog" },
+      "description": "Riwayat pembacaan odometer unit."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/FleetSettings" },
+      "description": "Konfigurasi parameter perhitungan armada."
+    },
+    "/audit_logs/{auditId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Audit log perubahan oleh pengguna."
+    }
+  }
+}

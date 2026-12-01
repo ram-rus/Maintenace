@@ -1,0 +1,138 @@
+NO POL,JENIS SERVIS,TANGGAL,KM SAAT SERVIS,KEGIATAN,JUMLAH LITER,CATATAN
+B 9005 FXY,Coolant,2026-05-04,,Ganti,20,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 58982
+B 9037 FXR,Coolant,2025-08-14,,Ganti,10,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 45015
+B 9045 FXR,Coolant,2026-02-23,,Ganti,15,"Impor Book1 baris 55410: 15 liter AIR RADIATOR COOLENT BLUE COOLENT (pengisian besar, perlu verifikasi)"
+B 9045 FXR,Coolant,2026-07-16,,Ganti,14,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 62336
+B 9053 FEV,Coolant,2026-04-06,,Ganti,20,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 57252
+B 9055 FEV,Coolant,2025-08-14,,Ganti,18,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 45023
+B 9062 PEU,Coolant,2025-08-11,,Bilas,40,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 44729
+B 9074 FEV,Coolant,2025-08-12,,Ganti,18,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 44819
+B 9084 FXS,Coolant,2026-07-01,,Ganti,15,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 61614
+B 9088 PEU,Coolant,2025-08-29,,Bilas,48,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 45976
+B 9089 PEU,Coolant,2025-08-28,,Bilas,40,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 45909
+B 9108 FEW,Coolant,2026-07-08,0,Ganti,,Tanggal terakhir dari data Excel pengguna
+B 9109 FEW,Coolant,2026-07-08,0,Ganti,,Tanggal terakhir dari data Excel pengguna
+B 9142 FXT,Coolant,2025-08-11,,Ganti,10,"Impor Book1 baris 44733: 10 liter AIR RADIATOR COOLENT BLUE COOLENT (pengisian besar, perlu verifikasi)"
+B 9142 FXT,Coolant,2026-06-10,,Ganti,10,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 60796
+B 9154 FEV,Coolant,2024-10-11,,Ganti,,"Impor Book1 baris 30416: 4 jerigen (drigen) AIR RADIATOR COOLENT CCI (pengisian besar, perlu verifikasi)"
+B 9154 FEV,Coolant,2025-08-01,,Ganti,18,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 44279
+B 9155 FEV,Coolant,2025-08-01,,Ganti,18,"Impor Book1 baris 44285: 18 liter AIR RADIATOR COOLENT BLUE COOLENT (pengisian besar, perlu verifikasi)"
+B 9155 FEV,Coolant,2025-09-17,,Ganti,20,"Impor Book1 baris 46781: 20 liter AIR RADIATOR COOLENT BLUE COOLENT (pengisian besar, perlu verifikasi)"
+B 9155 FEV,Coolant,2025-12-29,,Ganti,20,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 52257
+B 9156 FEV,Coolant,2025-08-07,,Ganti,18,"Impor Book1 baris 44531: 18 liter AIR RADIATOR COOLENT BLUE COOLENT (pengisian besar, perlu verifikasi)"
+B 9156 FEV,Coolant,2025-08-24,,Ganti,18,"Impor Book1 baris 45733: 18 liter AIR RADIATOR COOLENT BLUE COOLENT (pengisian besar, perlu verifikasi)"
+B 9156 FEV,Coolant,2025-10-15,,Ganti,20,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 48209
+B 9165 FEU,Coolant,2025-12-29,,Ganti,20,"Impor Book1 baris 52261: 20 liter AIR RADIATOR COOLENT BLUE COOLENT (pengisian besar, perlu verifikasi)"
+B 9165 FEU,Coolant,2026-02-16,,Ganti,25,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 55026
+B 9170 FEU,Coolant,2025-07-29,,Ganti,16,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 44101
+B 9171 FXT,Coolant,2025-08-01,,Ganti,18,"Impor Book1 baris 44295: 18 liter AIR RADIATOR COOLENT BLUE COOLENT (pengisian besar, perlu verifikasi)"
+B 9171 FXT,Coolant,2025-10-03,,Ganti,20,"Impor Book1 baris 47585: 20 liter AIR RADIATOR COOLENT BLUE COOLENT (pengisian besar, perlu verifikasi)"
+B 9171 FXT,Coolant,2025-10-15,,Ganti,22,"Impor Book1 baris 48217: 22 liter AIR RADIATOR COOLENT BLUE COOLENT (pengisian besar, perlu verifikasi)"
+B 9171 FXT,Coolant,2026-02-10,,Ganti,13,"Impor Book1 baris 54735: 13 liter AIR RADIATOR COOLENT BLUE COOLENT (pengisian besar, perlu verifikasi)"
+B 9171 FXT,Coolant,2026-07-14,,Ganti,27,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 62245
+B 9172 FXT,Coolant,2025-08-15,,Ganti,18,"Impor Book1 baris 45113: 18 liter AIR RADIATOR COOLENT BLUE COOLENT (pengisian besar, perlu verifikasi)"
+B 9172 FXT,Coolant,2025-10-02,,Ganti,22,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 47537
+B 9172 PEU,Coolant,2025-08-01,,Bilas,40,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 44299
+B 9174 DY,Coolant,2025-09-09,,Ganti,22,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 46355
+B 9196 PEU,Coolant,2025-07-03,,Bilas,,Tanggal terakhir dari data Excel pengguna
+B 9207 DY,Coolant,2025-08-12,,Ganti,10,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 44834
+B 9260 FEU,Coolant,2025-08-12,,Bilas,44,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 44840
+B 9261 FEU,Coolant,2025-08-16,,Bilas,40,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 45212
+B 9261 PEU,Coolant,2025-10-17,,Bilas,45,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 48344
+B 9271 KEU,Coolant,2025-11-07,,Ganti,20,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 49428
+B 9288 SEU,Coolant,2026-04-09,,Bilas,10,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 57471
+B 9319 DY,Coolant,2025-08-07,,Ganti,10,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 44555
+B 9320 FXU,Coolant,2025-08-13,,Ganti,10,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 44939
+B 9328 FEV,Coolant,2022-09-01,,Ganti,,Tanggal terakhir dari data Excel pengguna
+B 9329 FEV,Coolant,2025-08-01,,Ganti,18,"Impor Book1 baris 44307: 18 liter AIR RADIATOR COOLENT BLUE COOLENT (pengisian besar, perlu verifikasi)"
+B 9329 FEV,Coolant,2026-07-04,,Ganti,,Tanggal terakhir dari data Excel pengguna
+B 9330 FEV,Coolant,2025-10-14,,Ganti,,Tanggal terakhir dari data Excel pengguna
+B 9330 FXS,Coolant,2026-06-08,,Ganti,20,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 60668
+B 9331 FEV,Coolant,2025-08-09,,Ganti,20,"Impor Book1 baris 44668: 20 liter AIR RADIATOR COOLENT SHELL (pengisian besar, perlu verifikasi)"
+B 9331 FEV,Coolant,2025-09-15,,Ganti,30,"Impor Book1 baris 46651: 30 liter AIR RADIATOR COOLENT BLUE COOLENT (pengisian besar, perlu verifikasi)"
+B 9331 FEV,Coolant,2025-09-26,,Ganti,20,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 47214
+B 9331 FXS,Coolant,2026-05-28,,Ganti,18,"Impor Book1 baris 60200: 18 liter AIR RADIATOR COOLENT BLUE COOLENT (pengisian besar, perlu verifikasi)"
+B 9331 FXS,Coolant,2026-07-11,,Ganti,20,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 62151
+B 9342 FXU,Coolant,2025-08-15,,Ganti,10,"Impor Book1 baris 45134: 10 liter AIR RADIATOR COOLENT BLUE COOLENT (pengisian besar, perlu verifikasi)"
+B 9342 FXU,Coolant,2026-01-05,,Ganti,13,"Impor Book1 baris 52561: 13 liter AIR RADIATOR COOLENT BLUE COOLENT (pengisian besar, perlu verifikasi)"
+B 9342 FXU,Coolant,2026-01-08,,Ganti,10,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 52816
+B 9362 FXR,Coolant,2025-08-08,,Ganti,18,"Impor Book1 baris 44601: 18 liter AIR RADIATOR COOLENT BLUE COOLENT (pengisian besar, perlu verifikasi)"
+B 9362 FXR,Coolant,2025-10-18,,Ganti,20,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 48432
+B 9363 FXR,Coolant,2025-07-30,,Ganti,20,"Impor Book1 baris 44185: 20 liter AIR RADIATOR COOLENT BLUE COOLENT (pengisian besar, perlu verifikasi)"
+B 9363 FXR,Coolant,2025-09-22,,Ganti,20,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 47005
+B 9368 DY,Coolant,2025-08-01,,Ganti,10,"Impor Book1 baris 44313: 10 liter AIR RADIATOR COOLENT BLUE COOLENT (pengisian besar, perlu verifikasi)"
+B 9368 DY,Coolant,2025-09-15,,Ganti,12,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 46671
+B 9377 PEU,Coolant,2025-07-03,,Bilas,,Tanggal terakhir dari data Excel pengguna
+B 9379 FXR,Coolant,2025-08-16,,Ganti,18,"Impor Book1 baris 45222: 18 liter AIR RADIATOR COOLENT BLUE COOLENT (pengisian besar, perlu verifikasi)"
+B 9379 FXR,Coolant,2025-11-08,,Ganti,15,"Impor Book1 baris 49482: 15 liter AIR RADIATOR COOLENT BLUE COOLENT (pengisian besar, perlu verifikasi)"
+B 9379 FXR,Coolant,2026-05-23,,Ganti,17,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 60013
+B 9383 PXR,Coolant,2025-08-18,,Ganti,10,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 45303
+B 9402 UCW,Coolant,2026-05-28,,Ganti,10,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 60209
+B 9403 FEU,Coolant,2026-02-11,,Bilas,40,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 54817
+B 9441 FEU,Coolant,2026-01-17,,Ganti,20,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 53225
+B 9442 FEU,Coolant,2025-08-16,,Ganti,18,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 45229
+B 9443 FEU,Coolant,2026-08-03,,Ganti,20,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 63136
+B 9458 FXR,Coolant,2025-08-11,,Bilas,40,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 44763
+B 9472 FEV,Coolant,2025-09-30,,Ganti,20,"Impor Book1 baris 47466: 20 liter AIR RADIATOR COOLENT BLUE COOLENT (pengisian besar, perlu verifikasi)"
+B 9472 FEV,Coolant,2025-12-12,,Ganti,20,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 51428
+B 9473 FEV,Coolant,2023-08-16,,Ganti,,Tanggal terakhir dari data Excel pengguna
+B 9476 FEU,Coolant,2026-04-27,,Bilas,39,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 58600
+B 9482 FEU,Coolant,2025-06-19,,Ganti,,"Impor Book1 baris 42319: 4 jerigen (drigen) AIR RADIATOR COOLENT CCI (pengisian besar, perlu verifikasi)"
+B 9482 FEU,Coolant,2026-02-16,,Ganti,20,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 55067
+B 9521 PXR,Coolant,2026-01-26,,Bilas,28,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 53686
+B 9522 FXT,Coolant,2026-06-07,,Ganti,20,"Impor Book1 baris 60634: 20 liter AIR RADIATOR COOLENT BLUE COOLENT (pengisian besar, perlu verifikasi)"
+B 9522 FXT,Coolant,2026-07-31,,Ganti,10,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 62998
+B 9524 FXT,Coolant,2025-09-13,,Ganti,20,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 46612
+B 9526 FXT,Coolant,2025-08-13,,Ganti,18,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 44968
+B 9546 FEU,Coolant,2025-08-18,,Ganti,40,"Impor Book1 baris 45331: 40 liter AIR RADIATOR COOLENT BLUE COOLENT (pengisian besar, perlu verifikasi)"
+B 9546 FEU,Coolant,2026-07-08,,Bilas,40,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 62008
+B 9547 FEU,Coolant,2025-08-09,,Bilas,44,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 44682
+B 9558 FEV,Coolant,2024-03-14,,Ganti,,Tanggal terakhir dari data Excel pengguna
+B 9560 FEV,Coolant,2026-05-22,,Ganti,20,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 59977
+B 9570 FXZ,Coolant,2025-08-15,,Ganti,12,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 45173
+B 9618 FEU,Coolant,2026-04-14,,Bilas,38,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 57863
+B 9634 FEV,Coolant,2026-10-19,,Ganti,,Tanggal terakhir dari data Excel pengguna
+B 9635 FEV,Coolant,2024-08-01,,Ganti,,Tanggal terakhir dari data Excel pengguna
+B 9636 FEV,Coolant,2026-08-19,,Ganti,,Tanggal terakhir dari data Excel pengguna
+B 9683 SXR,Coolant,2025-08-24,,Ganti,20,"Impor Book1 baris 45767: 20 liter AIR RADIATOR COOLENT BLUE COOLENT (pengisian besar, perlu verifikasi)"
+B 9683 SXR,Coolant,2025-10-18,,Ganti,24,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 48440
+B 9685 FEU,Coolant,2026-07-20,,Ganti,20,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 62515
+B 9716 DY,Coolant,2026-02-03,,Ganti,20,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 54270
+B 9726 DY,Coolant,2025-11-03,,Ganti,12,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 49173
+B 9726 FEV,Coolant,2024-12-31,,Ganti,,Tanggal terakhir dari data Excel pengguna
+B 9727 DY,Coolant,2025-08-12,,Ganti,10,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 44867
+B 9727 FEV,Coolant,2024-12-31,,Ganti,,Tanggal terakhir dari data Excel pengguna
+B 9730 BEU,Coolant,2025-06-04,,Ganti,,Tanggal terakhir dari data Excel pengguna
+B 9734 BEU,Coolant,2025-08-29,,Ganti,16,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 46027
+B 9735 FEV,Coolant,2025-01-23,,Ganti,,Tanggal terakhir dari data Excel pengguna
+B 9736 FEV,Coolant,2025-01-23,,Ganti,,Tanggal terakhir dari data Excel pengguna
+B 9743 PEU,Coolant,2026-01-28,,Ganti,,Tanggal terakhir dari data Excel pengguna
+B 9751 FXS,Coolant,2025-08-11,,Ganti,10,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 44794
+B 9788 PEU,Coolant,2026-04-23,,Ganti,,Tanggal terakhir dari data Excel pengguna
+B 9792 DY,Coolant,2025-08-14,,Ganti,10,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 45080
+B 9807 FXV,Coolant,2026-02-10,,Ganti,15,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 54765
+B 9809 FEV,Coolant,2025-05-20,,Ganti,,Tanggal terakhir dari data Excel pengguna
+B 9809 FRV,Coolant,2026-03-30,,Ganti,12,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 57002
+B 9810 DY,Coolant,2025-08-06,,Ganti,10,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 44508
+B 9810 FEV,Coolant,2025-05-20,,Ganti,,Tanggal terakhir dari data Excel pengguna
+B 9812 FEU,Coolant,2025-10-31,,Ganti,20,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 49067
+B 9830 FXS,Coolant,2025-08-11,,Ganti,10,"Impor Book1 baris 44800: 10 liter AIR RADIATOR COOLENT BLUE COOLENT (pengisian besar, perlu verifikasi)"
+B 9830 FXS,Coolant,2025-12-16,,Ganti,15,"Impor Book1 baris 51650: 15 liter AIR RADIATOR COOLENT BLUE COOLENT (pengisian besar, perlu verifikasi)"
+B 9830 FXS,Coolant,2026-06-19,,Ganti,12,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 61135
+B 9847 PEU,Coolant,2026-04-22,,Ganti,,Tanggal terakhir dari data Excel pengguna
+B 9890 FXS,Coolant,2025-08-07,,Ganti,18,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 44583
+B 9902 BCU,Coolant,2025-08-18,,Ganti,10,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 45359
+B 9938 FEU,Coolant,2026-01-22,,Ganti,22,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 53504
+B 9941 FXS,Coolant,2026-01-14,,Ganti,10,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 53082
+B 9954 UEU,Coolant,2025-08-12,,Ganti,20,"Impor Book1 baris 44881: 20 liter AIR RADIATOR COOLENT BLUE COOLENT (pengisian besar, perlu verifikasi)"
+B 9954 UEU,Coolant,2025-10-17,,Ganti,20,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 48395
+B 9981 FEU,Coolant,2025-08-06,,Ganti,18,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 44519
+B 9987 FEV,Coolant,2026-01-28,,Ganti,,Tanggal terakhir dari data Excel pengguna
+B 9989 FEV,Coolant,2026-01-28,,Ganti,,Tanggal terakhir dari data Excel pengguna
+BL 8573 AK,Coolant,2026-01-13,,Bilas,40,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 53020
+BL 8574 AK,Coolant,2025-08-12,,Bilas,40,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 44896
+BL 8576 AK,Coolant,2025-08-14,,Bilas,40,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 45091
+T 9827 TC,Coolant,2025-08-02,,Ganti,10,"Impor Book1 baris 44357: 10 liter AIR RADIATOR COOLENT BLUE COOLENT (pengisian besar, perlu verifikasi)"
+T 9827 TC,Coolant,2026-06-26,,Ganti,15,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 61417
+T 9831 TC,Coolant,2025-09-13,,Ganti,14,"Impor Book1 baris 46628: 14 liter AIR RADIATOR COOLENT BLUE COOLENT (pengisian besar, perlu verifikasi)"
+T 9831 TC,Coolant,2025-09-22,,Ganti,10,Tanggal terakhir dari data Excel pengguna; cocok pengisian Book1 baris 47038

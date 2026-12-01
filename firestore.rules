@@ -1,0 +1,359 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Safety net: default deny all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true && request.auth.token.email is string;
+    }
+
+    function userEmailLower() {
+      return request.auth.token.email.lower();
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmailKey(key) {
+      return key is string && key.size() >= 3 && key.size() <= 200 && key.matches('^[^/\\s]+@[^/\\s]+\\.[^/\\s]+$');
+    }
+
+    function isNonEmptyString(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalNumber(data, field) {
+      return !(field in data) || data[field] == null || data[field] is number;
+    }
+
+    // --- RBAC Role Helpers (Shared Fleet Model) ---
+    function isBootstrappedAdmin() {
+      return isVerified() && userEmailLower() == 'ramliruskandi2@gmail.com';
+    }
+
+    function authUserPath() {
+      return /databases/$(database)/documents/authorized_users/$(userEmailLower());
+    }
+
+    function hasRegisteredUser() {
+      return isVerified() && exists(authUserPath());
+    }
+
+    function registeredUserData() {
+      return get(authUserPath()).data;
+    }
+
+    function isActiveRegisteredUser() {
+      return hasRegisteredUser() && registeredUserData().active == true;
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin()
+        || (isActiveRegisteredUser() && registeredUserData().role == 'Admin');
+    }
+
+    function isInputOrAdmin() {
+      return isAdmin() || (isActiveRegisteredUser() && registeredUserData().role == 'Input');
+    }
+
+    function isAuthorizedViewer() {
+      return isAdmin() || isActiveRegisteredUser();
+    }
+
+    // --- Entity Validation Blueprints ---
+    function isValidAuthorizedUser(data) {
+      return data.keys().hasAll(['email', 'role', 'active', 'createdAt', 'createdBy'])
+        && data.keys().hasOnly(['email', 'displayName', 'role', 'active', 'lastLoginAt', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy'])
+        && isNonEmptyString(data.email, 200)
+        && data.role in ['Admin', 'Input', 'Lihat']
+        && data.active is bool
+        && isOptionalString(data, 'lastLoginAt', 64)
+        && isNonEmptyString(data.createdAt, 64)
+        && isNonEmptyString(data.createdBy, 200)
+        && isOptionalString(data, 'displayName', 120)
+        && isOptionalString(data, 'updatedAt', 64)
+        && isOptionalString(data, 'updatedBy', 200);
+    }
+
+    function isValidFleetUnit(data) {
+      return data.keys().hasAll(['noPol', 'tipe', 'aktif', 'odometerBerfungsi', 'jenisCairan', 'isDeleted', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'noPol', 'sopir', 'tipe', 'merkType', 'tahun', 'aktif',
+          'odometerBerfungsi', 'jenisCairan', 'bilasRadiatorIntervalBulan',
+          'bilasRadiatorTerakhir', 'customIntervals', 'rata2KmPerHari', 'currentKm', 'currentKmDate',
+          'isDeleted', 'deletedAt', 'deletedBy', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy'
+        ])
+        && isNonEmptyString(data.noPol, 24)
+        && data.noPol.matches('^[A-Z0-9 ]+$')
+        && isOptionalString(data, 'sopir', 120)
+        && isNonEmptyString(data.tipe, 40)
+        && isOptionalString(data, 'merkType', 120)
+        && (!( 'tahun' in data ) || data.tahun == null || (data.tahun is int && data.tahun >= 1950 && data.tahun <= 2100))
+        && data.aktif is bool
+        && data.odometerBerfungsi is bool
+        && data.jenisCairan in ['Coolant', 'Air Biasa']
+        && isOptionalNumber(data, 'bilasRadiatorIntervalBulan')
+        && isOptionalString(data, 'bilasRadiatorTerakhir', 20)
+        && (!( 'customIntervals' in data ) || data.customIntervals == null || data.customIntervals is map)
+        && (!( 'rata2KmPerHari' in data ) || data.rata2KmPerHari == null || (data.rata2KmPerHari is number && data.rata2KmPerHari >= 0))
+        && (!( 'currentKm' in data ) || data.currentKm == null || (data.currentKm is number && data.currentKm >= 0))
+        && isOptionalString(data, 'currentKmDate', 20)
+        && data.isDeleted is bool
+        && isOptionalString(data, 'deletedAt', 64)
+        && isOptionalString(data, 'deletedBy', 200)
+        && isNonEmptyString(data.createdAt, 64)
+        && isOptionalString(data, 'createdBy', 200)
+        && isNonEmptyString(data.updatedAt, 64)
+        && isOptionalString(data, 'updatedBy', 200);
+    }
+
+    function isValidServiceType(data) {
+      return data.keys().hasAll(['nama', 'batasWaspada', 'batasSegera', 'isCore', 'isDeleted', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'nama', 'slug', 'intervalKm', 'intervalBulan', 'batasWaspada',
+          'batasSegera', 'isCore', 'urutan', 'isDeleted', 'deletedAt',
+          'deletedBy', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyString(data.nama, 80)
+        && isOptionalString(data, 'slug', 80)
+        && (!( 'intervalKm' in data ) || data.intervalKm == null || (data.intervalKm is number && data.intervalKm > 0))
+        && (!( 'intervalBulan' in data ) || data.intervalBulan == null || (data.intervalBulan is number && data.intervalBulan > 0))
+        && data.batasWaspada is number && data.batasWaspada >= 1 && data.batasWaspada < 100
+        && data.batasSegera is number && data.batasSegera > data.batasWaspada && data.batasSegera <= 100
+        && data.isCore is bool
+        && (!( 'urutan' in data ) || data.urutan == null || data.urutan is int)
+        && data.isDeleted is bool
+        && isOptionalString(data, 'deletedAt', 64)
+        && isOptionalString(data, 'deletedBy', 200)
+        && isNonEmptyString(data.createdAt, 64)
+        && isNonEmptyString(data.updatedAt, 64);
+    }
+
+    function isValidServiceLog(data) {
+      return data.keys().hasAll(['unitId', 'noPol', 'serviceTypeId', 'serviceTypeName', 'tanggal', 'jenisKegiatan', 'dicatatOleh', 'isDeleted', 'createdAt'])
+        && data.keys().hasOnly([
+          'unitId', 'noPol', 'serviceTypeId', 'serviceTypeName', 'tanggal',
+          'kmSaatServis', 'jenisKegiatan', 'itemDitambahkan', 'jumlahLiter',
+          'catatan', 'dicatatOleh', 'isDeleted', 'deletedAt', 'deletedBy',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.unitId)
+        && isNonEmptyString(data.noPol, 24)
+        && isValidId(data.serviceTypeId)
+        && isNonEmptyString(data.serviceTypeName, 80)
+        && isNonEmptyString(data.tanggal, 20)
+        && (!( 'kmSaatServis' in data ) || data.kmSaatServis == null || (data.kmSaatServis is number && data.kmSaatServis >= 0))
+        && data.jenisKegiatan in ['Ganti', 'Tambah', 'Bilas']
+        && (!( 'itemDitambahkan' in data ) || data.itemDitambahkan == null || data.itemDitambahkan in ['Coolant', 'Air Biasa', 'Oli'])
+        && (!( 'jumlahLiter' in data ) || data.jumlahLiter == null || (data.jumlahLiter is number && data.jumlahLiter >= 0))
+        && isOptionalString(data, 'catatan', 500)
+        && isNonEmptyString(data.dicatatOleh, 200)
+        && data.isDeleted is bool
+        && isOptionalString(data, 'deletedAt', 64)
+        && isOptionalString(data, 'deletedBy', 200)
+        && isNonEmptyString(data.createdAt, 64)
+        && isOptionalString(data, 'updatedAt', 64);
+    }
+
+    function isValidOdometerLog(data) {
+      return data.keys().hasAll(['unitId', 'noPol', 'km', 'tanggal', 'sumber', 'dicatatOleh', 'isDeleted', 'createdAt'])
+        && data.keys().hasOnly([
+          'unitId', 'noPol', 'km', 'tanggal', 'sumber', 'dicatatOleh',
+          'isDeleted', 'deletedAt', 'deletedBy', 'createdAt'
+        ])
+        && isValidId(data.unitId)
+        && isNonEmptyString(data.noPol, 24)
+        && data.km is number && data.km >= 0
+        && isNonEmptyString(data.tanggal, 20)
+        && data.sumber in ['manual', 'impor', 'servis']
+        && isNonEmptyString(data.dicatatOleh, 200)
+        && data.isDeleted is bool
+        && isOptionalString(data, 'deletedAt', 64)
+        && isOptionalString(data, 'deletedBy', 200)
+        && isNonEmptyString(data.createdAt, 64);
+    }
+
+    function isValidFleetSettings(data) {
+      return data.keys().hasAll(['leakThresholdCount', 'leakThresholdDays', 'defaultKmPerDay', 'defaultWaspadaPct', 'defaultSegeraPct'])
+        && data.keys().hasOnly([
+          'leakThresholdCount', 'leakThresholdDays', 'defaultKmPerDay',
+          'defaultWaspadaPct', 'defaultSegeraPct', 'customUnitTypes',
+          'updatedAt', 'updatedBy'
+        ])
+        && data.leakThresholdCount is int && data.leakThresholdCount >= 1 && data.leakThresholdCount <= 100
+        && data.leakThresholdDays is int && data.leakThresholdDays >= 1 && data.leakThresholdDays <= 365
+        && data.defaultKmPerDay is number && data.defaultKmPerDay > 0
+        && data.defaultWaspadaPct is number && data.defaultWaspadaPct >= 1 && data.defaultWaspadaPct < 100
+        && data.defaultSegeraPct is number && data.defaultSegeraPct > data.defaultWaspadaPct && data.defaultSegeraPct <= 100
+        && (!( 'customUnitTypes' in data ) || data.customUnitTypes == null || data.customUnitTypes is map)
+        && isOptionalString(data, 'updatedAt', 64)
+        && isOptionalString(data, 'updatedBy', 200);
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['actorEmail', 'actorUid', 'action', 'entityType', 'entityId', 'summary', 'timestamp'])
+        && data.keys().hasOnly(['actorEmail', 'actorUid', 'action', 'entityType', 'entityId', 'summary', 'timestamp'])
+        && isNonEmptyString(data.actorEmail, 200)
+        && data.actorEmail.lower() == userEmailLower()
+        && data.actorUid == request.auth.uid
+        && data.action in ['CREATE', 'UPDATE', 'SOFT_DELETE', 'IMPORT', 'EXPORT']
+        && isNonEmptyString(data.entityType, 60)
+        && isNonEmptyString(data.entityId, 128)
+        && isNonEmptyString(data.summary, 400)
+        && isNonEmptyString(data.timestamp, 64);
+    }
+
+    // --- Collection Rules ---
+
+    // 1. Authorized Users (PII Isolated: users can only read their own doc; Admin manages all except own role/active)
+    match /authorized_users/{emailKey} {
+      allow get: if isValidEmailKey(emailKey) && (isAdmin() || (isVerified() && emailKey == userEmailLower()));
+      allow list: if isAdmin();
+      allow create: if isValidEmailKey(emailKey)
+        && isValidAuthorizedUser(incoming())
+        && incoming().email.lower() == emailKey
+        && (
+          isAdmin()
+          || (
+            isBootstrappedAdmin()
+            && emailKey == 'ramliruskandi2@gmail.com'
+            && !exists(/databases/$(database)/documents/authorized_users/ramliruskandi2@gmail.com)
+            && incoming().role == 'Admin'
+            && incoming().active == true
+          )
+        );
+      allow update: if isValidEmailKey(emailKey)
+        && isValidAuthorizedUser(incoming())
+        && incoming().email.lower() == emailKey
+        && (
+          (
+            isAdmin()
+            && emailKey != userEmailLower()
+            && incoming().createdAt == existing().createdAt
+            && incoming().createdBy == existing().createdBy
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'active', 'lastLoginAt', 'updatedAt', 'updatedBy'])
+          )
+          || (
+            isBootstrappedAdmin()
+            && emailKey == 'ramliruskandi2@gmail.com'
+            && incoming().role == 'Admin'
+            && incoming().active == true
+          )
+          || (
+            isAuthorizedViewer()
+            && emailKey == userEmailLower()
+            && incoming().createdAt == existing().createdAt
+            && incoming().createdBy == existing().createdBy
+            && incoming().role == existing().role
+            && incoming().active == existing().active
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'lastLoginAt'])
+          )
+        );
+      allow delete: if false;
+    }
+
+    // 2. Shared Fleet Units
+    match /units/{unitId} {
+      allow get: if isValidId(unitId) && isAuthorizedViewer();
+      allow list: if isAuthorizedViewer();
+      allow create: if isValidId(unitId) && isValidFleetUnit(incoming()) && isAdmin();
+      allow update: if isValidId(unitId) && isValidFleetUnit(incoming())
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin()
+          || (
+            isInputOrAdmin()
+            && incoming().isDeleted == existing().isDeleted
+            && incoming().diff(existing()).affectedKeys().hasOnly(['currentKm', 'currentKmDate', 'bilasRadiatorTerakhir', 'updatedAt', 'updatedBy'])
+          )
+        );
+      allow delete: if false;
+    }
+
+    // 3. Service Types
+    match /service_types/{serviceTypeId} {
+      allow get: if isValidId(serviceTypeId) && isAuthorizedViewer();
+      allow list: if isAuthorizedViewer();
+      allow create: if isValidId(serviceTypeId) && isValidServiceType(incoming()) && isAdmin();
+      allow update: if isValidId(serviceTypeId) && isValidServiceType(incoming()) && isAdmin()
+        && incoming().createdAt == existing().createdAt
+        && incoming().isCore == existing().isCore;
+      allow delete: if false;
+    }
+
+    // 4. Service Logs
+    match /service_logs/{logId} {
+      allow get: if isValidId(logId) && isAuthorizedViewer();
+      allow list: if isAuthorizedViewer();
+      allow create: if isValidId(logId)
+        && isValidServiceLog(incoming())
+        && isInputOrAdmin()
+        && incoming().isDeleted == false
+        && existsAfter(/databases/$(database)/documents/units/$(incoming().unitId))
+        && existsAfter(/databases/$(database)/documents/service_types/$(incoming().serviceTypeId));
+      allow update: if isValidId(logId)
+        && isValidServiceLog(incoming())
+        && isAdmin()
+        && incoming().unitId == existing().unitId
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if false;
+    }
+
+    // 5. Odometer Logs
+    match /odometer_logs/{logId} {
+      allow get: if isValidId(logId) && isAuthorizedViewer();
+      allow list: if isAuthorizedViewer();
+      allow create: if isValidId(logId)
+        && isValidOdometerLog(incoming())
+        && isInputOrAdmin()
+        && incoming().isDeleted == false
+        && existsAfter(/databases/$(database)/documents/units/$(incoming().unitId));
+      allow update: if isValidId(logId)
+        && isValidOdometerLog(incoming())
+        && isAdmin()
+        && incoming().unitId == existing().unitId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['isDeleted', 'deletedAt', 'deletedBy']);
+      allow delete: if false;
+    }
+
+    // 6. Global Fleet Settings
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && isAuthorizedViewer();
+      allow list: if isAuthorizedViewer();
+      allow create, update: if isValidId(settingId) && isValidFleetSettings(incoming()) && isAdmin();
+      allow delete: if false;
+    }
+
+    // 7. Audit Logs (Append-only)
+    match /audit_logs/{auditId} {
+      allow get: if isValidId(auditId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(auditId)
+        && isValidAuditLog(incoming())
+        && (isInputOrAdmin() || (isAuthorizedViewer() && incoming().action == 'EXPORT'));
+      allow update, delete: if false;
+    }
+  }
+}

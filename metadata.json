@@ -1,0 +1,6 @@
+{
+  "name": "Jadwal Servis Armada MMS",
+  "description": "Sistem pemantauan jadwal servis berkala, coolant, oli mesin, dan odometer armada PT Mandiri Makmur Sempurna.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
