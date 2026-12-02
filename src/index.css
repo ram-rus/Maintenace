@@ -5,11 +5,18 @@
     --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     --font-body: 'DM Sans', system-ui, -apple-system, sans-serif;
     --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+    --color-surface: #f7f9fb;
+    --color-surface-low: #f2f4f6;
+    --color-surface-card: #ffffff;
+    --color-primary: #0037b0;
+    --color-primary-hover: #1d4ed8;
+    --color-text-primary: #0f172a;
+    --color-text-muted: #64748b;
   }
 
   body {
     font-family: var(--font-body);
-    background-color: #f8fafc;
+    background-color: #f7f9fb;
     color: #0f172a;
   }
 

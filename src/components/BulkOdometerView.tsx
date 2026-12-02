@@ -17,24 +17,39 @@ import {
   normalizeNoPol,
   todayIso,
 } from '../utils/statusEngine';
+import { GpsIdTelemetryPanel } from './GpsIdTelemetryPanel';
+import { McEasyTelemetryPanel } from './McEasyTelemetryPanel';
 
-export function BulkOdometerView() {
+export function BulkOdometerView({
+  onSelectUnit,
+}: {
+  onSelectUnit?: (unitId: string) => void;
+}) {
   const {
     units,
     odometerLogs,
     addOdometerBatch,
     syncGpsOdometerNow,
     gpsSyncing,
+    mcEasyVehicles,
     lastGpsSyncInfo,
+    syncGpsIdNow,
+    gpsIdSyncing,
+    lastGpsIdSyncInfo,
+    gpsIdVehicles,
     userRole,
     user,
   } = useFleet();
   const canInput = userRole === 'Input' || userRole === 'Admin';
+  const [subTab, setSubTab] = useState<'odometer' | 'mceasy' | 'gpsid'>('odometer');
   const [tanggal, setTanggal] = useState(todayIso());
   const [search, setSearch] = useState('');
   const [draftKm, setDraftKm] = useState<Record<string, string>>({});
   const [gpsSyncedMeta, setGpsSyncedMeta] = useState<
-    Record<string, { tanggal: string; status: string }>
+    Record<
+      string,
+      { tanggal: string; status: string; provider: 'McEasy' | 'GPS.id' }
+    >
   >({});
   const [excelPasteText, setExcelPasteText] = useState('');
   const [showPasteBox, setShowPasteBox] = useState(false);
@@ -277,6 +292,7 @@ export function BulkOdometerView() {
           nextMeta[d.unitId] = {
             tanggal: d.tanggal || tanggal,
             status: d.status || '',
+            provider: 'McEasy',
           };
         });
         setDraftKm(nextDraft);
@@ -333,6 +349,90 @@ export function BulkOdometerView() {
     }
   };
 
+  const handlePullFromGpsId = async () => {
+    if (!user) {
+      setFeedback({
+        type: 'err',
+        text: 'Silakan login terlebih dahulu untuk menarik data GPS.id.',
+      });
+      return;
+    }
+
+    setFeedback(null);
+    try {
+      const result = await syncGpsIdNow({
+        autoSaveHigher: true,
+        silent: false,
+      });
+
+      if (result.dropCandidates.length > 0) {
+        const nextDraft = { ...draftKm };
+        const nextMeta = { ...gpsSyncedMeta };
+        result.dropCandidates.forEach((d) => {
+          nextDraft[d.unitId] = String(d.gpsKm);
+          nextMeta[d.unitId] = {
+            tanggal: d.tanggal || tanggal,
+            status: d.status || '',
+            provider: 'GPS.id',
+          };
+        });
+        setDraftKm(nextDraft);
+        setGpsSyncedMeta(nextMeta);
+        setConfirmDropAll(false);
+      }
+
+      const parts = [
+        `${result.matched} unit cocok dari ${result.totalFetched} perangkat GPS.id`,
+      ];
+      if (result.updated > 0) parts.push(`${result.updated} disimpan otomatis`);
+      if (result.unchanged > 0) parts.push(`${result.unchanged} sudah terbaru`);
+      if (result.skippedDrops > 0)
+        parts.push(
+          `${result.skippedDrops} KM lebih rendah butuh konfirmasi di tabel`
+        );
+      if (result.skippedNoOdo > 0)
+        parts.push(`${result.skippedNoOdo} tanpa nilai mileage`);
+      if (result.skippedOdoNonaktif > 0)
+        parts.push(`${result.skippedOdoNonaktif} odometer tidak berfungsi`);
+      if (result.unmatchedCount > 0)
+        parts.push(`${result.unmatchedCount} plate belum ada di unit aktif`);
+
+      if (result.matched === 0) {
+        const sampleSuffix =
+          result.sampleUnmatched.length > 0
+            ? ` Contoh data dari GPS.id: ${result.sampleUnmatched.join(', ')}.`
+            : '';
+        setFeedback({
+          type: 'err',
+          text: `Terhubung ke GPS.id, tetapi belum ada mileage yang cocok (${parts.join(', ')}).${sampleSuffix}`,
+        });
+      } else if (result.updated > 0) {
+        setFeedback({
+          type: 'ok',
+          text: `Sinkronisasi GPS.id selesai: ${result.updated} unit langsung diperbarui (${parts.join(', ')}).`,
+        });
+      } else if (result.skippedDrops > 0) {
+        setFeedback({
+          type: 'ok',
+          text: `Data GPS.id diperiksa (${parts.join(', ')}). Periksa baris kuning di tabel jika ingin menyimpan KM yang lebih kecil.`,
+        });
+      } else {
+        setFeedback({
+          type: 'ok',
+          text: `Terhubung ke GPS.id: seluruh ${result.matched} unit yang cocok sudah menggunakan KM terbaru (${parts.join(', ')}).`,
+        });
+      }
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Gagal menarik data dari API GPS.id.',
+      });
+    }
+  };
+
   if (!canInput) {
     return (
       <div className="bg-white border border-slate-200 rounded-xl p-6 max-w-xl mx-auto text-center space-y-3">
@@ -355,72 +455,150 @@ export function BulkOdometerView() {
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-slate-900">
-            Update Odometer Massal
+            Update Odometer &amp; GPS Live
           </h1>
           <p className="text-sm text-slate-600 mt-0.5">
-            Isi cepat KM terbaru atau salin-tempel langsung dari kolom Excel
+            Sinkronkan KM otomatis dari McEasy / GPS.id atau tempel dari Excel
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="inline-flex flex-wrap bg-slate-100 p-1 rounded-xl border border-slate-200 self-start sm:self-auto">
           <button
             type="button"
-            disabled={gpsSyncing || saving}
-            onClick={handlePullFromMcEasy}
-            className="min-h-[44px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-300 rounded-lg hover:bg-emerald-100 disabled:opacity-50"
+            onClick={() => setSubTab('odometer')}
+            className={`min-h-[38px] px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
+              subTab === 'odometer'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
           >
-            {gpsSyncing ? (
-              <RefreshCw className="w-4 h-4 animate-spin" />
-            ) : (
-              <Satellite className="w-4 h-4" />
-            )}
-            {gpsSyncing
-              ? 'Menyinkronkan McEasy...'
-              : 'Sinkronkan GPS McEasy Sekarang'}
+            Input &amp; Sinkron Odometer
           </button>
           <button
             type="button"
-            onClick={() => setShowPasteBox((v) => !v)}
-            className="min-h-[44px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
+            onClick={() => setSubTab('mceasy')}
+            className={`min-h-[38px] px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
+              subTab === 'mceasy'
+                ? 'bg-white text-emerald-700 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
           >
-            <ClipboardPaste className="w-4 h-4" />
-            Tempel dari Excel
+            Pantau Live McEasy
+            {mcEasyVehicles.length > 0 ? ` (${mcEasyVehicles.length})` : ''}
           </button>
           <button
             type="button"
-            disabled={saving || analysis.entries.length === 0}
-            onClick={handleSaveBatch}
-            className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 disabled:opacity-50"
+            onClick={() => setSubTab('gpsid')}
+            className={`min-h-[38px] px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
+              subTab === 'gpsid'
+                ? 'bg-white text-blue-700 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
           >
-            <Check className="w-4 h-4" />
-            {saving
-              ? 'Menyimpan...'
-              : `Simpan ${analysis.entries.length} Pembaruan`}
+            Pantau Live GPS.id
+            {gpsIdVehicles.length > 0 ? ` (${gpsIdVehicles.length})` : ''}
           </button>
         </div>
       </div>
 
-      <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-emerald-900">
-        <div className="flex items-center gap-2">
-          <Satellite className="w-4 h-4 text-emerald-700 shrink-0" />
-          <span>
-            Sinkronisasi GPS McEasy berjalan <strong>otomatis</strong> saat
-            aplikasi dibuka dan setiap <strong>15 menit</strong> untuk KM yang
-            lebih tinggi dari catatan terakhir.
-          </span>
-        </div>
-        {lastGpsSyncInfo && (
-          <span className="font-mono-tabular text-[11px] text-emerald-800 shrink-0">
-            Terakhir cek{' '}
-            {new Date(lastGpsSyncInfo.syncedAt).toLocaleTimeString('id-ID', {
-              hour: '2-digit',
-              minute: '2-digit',
-            })}{' '}
-            · {lastGpsSyncInfo.matched}/{lastGpsSyncInfo.totalFetched} cocok ·{' '}
-            {lastGpsSyncInfo.updated} diperbarui
-          </span>
-        )}
-      </div>
+      {subTab === 'mceasy' ? (
+        <McEasyTelemetryPanel onSelectUnit={onSelectUnit} />
+      ) : subTab === 'gpsid' ? (
+        <GpsIdTelemetryPanel onSelectUnit={onSelectUnit} />
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <button
+              type="button"
+              disabled={gpsSyncing || gpsIdSyncing || saving}
+              onClick={handlePullFromMcEasy}
+              className="min-h-[44px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-300 rounded-lg hover:bg-emerald-100 disabled:opacity-50"
+            >
+              {gpsSyncing ? (
+                <RefreshCw className="w-4 h-4 animate-spin" />
+              ) : (
+                <Satellite className="w-4 h-4" />
+              )}
+              {gpsSyncing
+                ? 'Menyinkronkan McEasy...'
+                : 'Sinkronkan GPS McEasy Sekarang'}
+            </button>
+            <button
+              type="button"
+              disabled={gpsIdSyncing || gpsSyncing || saving}
+              onClick={handlePullFromGpsId}
+              className="min-h-[44px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-blue-800 bg-blue-50 border border-blue-300 rounded-lg hover:bg-blue-100 disabled:opacity-50"
+            >
+              {gpsIdSyncing ? (
+                <RefreshCw className="w-4 h-4 animate-spin" />
+              ) : (
+                <Satellite className="w-4 h-4" />
+              )}
+              {gpsIdSyncing
+                ? 'Menyinkronkan GPS.id...'
+                : 'Sinkronkan GPS.id Sekarang'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowPasteBox((v) => !v)}
+              className="min-h-[44px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
+            >
+              <ClipboardPaste className="w-4 h-4" />
+              Tempel dari Excel
+            </button>
+            <button
+              type="button"
+              disabled={saving || analysis.entries.length === 0}
+              onClick={handleSaveBatch}
+              className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 disabled:opacity-50"
+            >
+              <Check className="w-4 h-4" />
+              {saving
+                ? 'Menyimpan...'
+                : `Simpan ${analysis.entries.length} Pembaruan`}
+            </button>
+          </div>
+
+          <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl px-4 py-2.5 flex flex-col gap-1.5 text-xs text-emerald-900">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Satellite className="w-4 h-4 text-emerald-700 shrink-0" />
+                <span>
+                  Sinkronisasi GPS (McEasy &amp; GPS.id yang terkonfigurasi)
+                  berjalan <strong>otomatis</strong> saat aplikasi dibuka dan
+                  setiap <strong>15 menit</strong> untuk KM yang lebih tinggi.
+                </span>
+              </div>
+              {lastGpsSyncInfo && (
+                <span className="font-mono-tabular text-[11px] text-emerald-800 shrink-0">
+                  McEasy{' '}
+                  {new Date(lastGpsSyncInfo.syncedAt).toLocaleTimeString(
+                    'id-ID',
+                    {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    }
+                  )}{' '}
+                  · {lastGpsSyncInfo.matched}/{lastGpsSyncInfo.totalFetched}{' '}
+                  cocok · {lastGpsSyncInfo.updated} diperbarui
+                </span>
+              )}
+            </div>
+            {lastGpsIdSyncInfo && (
+              <div className="font-mono-tabular text-[11px] text-blue-800 sm:text-right">
+                GPS.id{' '}
+                {new Date(lastGpsIdSyncInfo.syncedAt).toLocaleTimeString(
+                  'id-ID',
+                  {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  }
+                )}{' '}
+                · {lastGpsIdSyncInfo.matched}/{lastGpsIdSyncInfo.totalFetched}{' '}
+                cocok · {lastGpsIdSyncInfo.updated} diperbarui
+              </div>
+            )}
+          </div>
 
       {showPasteBox && (
         <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
@@ -619,7 +797,8 @@ export function BulkOdometerView() {
                           />
                           {gpsSyncedMeta[u.id] && (
                             <span className="text-[11px] text-emerald-700 font-medium">
-                              Dari GPS McEasy ({formatTanggalId(gpsSyncedMeta[u.id].tanggal)})
+                              Dari GPS {gpsSyncedMeta[u.id].provider} (
+                              {formatTanggalId(gpsSyncedMeta[u.id].tanggal)})
                             </span>
                           )}
                           {isNeg && (
@@ -642,6 +821,8 @@ export function BulkOdometerView() {
           </div>
         )}
       </div>
+        </>
+      )}
     </div>
   );
 }

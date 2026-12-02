@@ -32,10 +32,13 @@ import {
   AuditAction,
   AuditLog,
   AuthorizedUser,
+  FILTER_SOLAR_OPTIONS,
+  FilterSolarItem,
   FleetSettings,
   FleetUnit,
   ItemDitambahkan,
   JenisKegiatan,
+  KondisiTemuan,
   OdometerLog,
   OdometerSumber,
   ServiceLog,
@@ -59,6 +62,11 @@ import {
   ParsedImportUnitRow,
   fetchAttachedRunningDataset,
 } from '../utils/excelImport';
+import {
+  GpsIdVehicleRecord,
+  fetchGpsIdStatus,
+  fetchGpsIdVehicles,
+} from '../services/gpsIdService';
 
 const STORAGE_KEYS = {
   units: 'mms_fleet_v1_units',
@@ -79,6 +87,31 @@ function stripUndefined<T extends object>(obj: T): T {
     }
   });
   return clean as T;
+}
+
+function sanitizeFilterSolarList(
+  raw: FilterSolarItem[] | null | undefined
+): FilterSolarItem[] | null {
+  if (!Array.isArray(raw) || raw.length === 0) return null;
+  const unique = FILTER_SOLAR_OPTIONS.filter((opt) => raw.includes(opt));
+  return unique.length > 0 ? unique : null;
+}
+
+function sanitizeFilterOliInterval(
+  raw: number | null | undefined
+): 1 | 2 | null {
+  if (raw === 1) return 1;
+  if (raw === 2) return 2;
+  return null;
+}
+
+function sanitizeKondisiTemuan(
+  raw: KondisiTemuan | null | undefined
+): KondisiTemuan | null {
+  if (raw === 'Baik' || raw === 'Mulai Kotor' || raw === 'Harus Ganti') {
+    return raw;
+  }
+  return null;
 }
 
 function createInitialServiceTypes(): ServiceType[] {
@@ -775,6 +808,8 @@ export interface AddUnitInput {
   rata2KmPerHari?: number | null;
   initialKm?: number | null;
   initialKmDate?: string | null;
+  filterSolarList?: FilterSolarItem[] | null;
+  filterOliIntervalOli?: 1 | 2 | null;
 }
 
 export interface AddServiceLogInput {
@@ -785,6 +820,9 @@ export interface AddServiceLogInput {
   jenisKegiatan: JenisKegiatan;
   itemDitambahkan?: ItemDitambahkan | null;
   jumlahLiter?: number | null;
+  filterOliDiganti?: boolean | null;
+  filterSolarDiganti?: FilterSolarItem[] | null;
+  kondisiTemuan?: KondisiTemuan | null;
   catatan: string;
   dicatatOleh?: string;
 }
@@ -795,6 +833,9 @@ export interface UpdateServiceLogInput {
   jenisKegiatan: JenisKegiatan;
   itemDitambahkan?: ItemDitambahkan | null;
   jumlahLiter?: number | null;
+  filterOliDiganti?: boolean | null;
+  filterSolarDiganti?: FilterSolarItem[] | null;
+  kondisiTemuan?: KondisiTemuan | null;
   catatan: string;
   dicatatOleh?: string;
 }
@@ -825,6 +866,7 @@ export interface BulkOdometerEntry {
 
 export interface GpsVehicleReading {
   externalId: string;
+  imei: string;
   noPolRaw: string;
   noPol: string;
   km: number | null;
@@ -832,6 +874,25 @@ export interface GpsVehicleReading {
   vehicleName: string;
   driverName: string;
   status: string;
+  acc: boolean | null;
+  latitude: number | null;
+  longitude: number | null;
+  speed: number | null;
+  lastUpdate: string;
+  address?: string;
+  isOffline?: boolean | null;
+  gpsSignal?: string;
+  gsmSignal?: string;
+  satellites?: number | null;
+  offlineSince?: string;
+  offlineCount7d?: number | null;
+  offlineDurationSec?: number | null;
+}
+
+export interface McEasyLiveViewResult {
+  url: string;
+  expiresAt?: string | null;
+  licensePlate?: string;
 }
 
 export interface GpsSyncResult {
@@ -866,11 +927,47 @@ export interface GpsSyncStatusInfo {
   skippedDrops: number;
 }
 
+export interface GpsIdSyncStatusInfo extends GpsSyncStatusInfo {
+  tokenIssuedAt: string | null;
+  tokenExpiresAt: string | null;
+}
+
+export interface GpsIdSyncResult {
+  configured: boolean;
+  totalFetched: number;
+  matched: number;
+  updated: number;
+  unchanged: number;
+  skippedDrops: number;
+  skippedNoOdo: number;
+  skippedOdoNonaktif: number;
+  unmatchedCount: number;
+  sampleUnmatched: string[];
+  vehicles: GpsIdVehicleRecord[];
+  dropCandidates: Array<{
+    unitId: string;
+    noPol: string;
+    gpsKm: number;
+    prevKm: number;
+    tanggal: string;
+    status: string;
+  }>;
+  syncedAt: string;
+  tokenIssuedAt: string | null;
+  tokenExpiresAt: string | null;
+}
+
 interface FleetContextValue {
   loading: boolean;
   syncing: boolean;
   gpsSyncing: boolean;
+  mcEasyConfigured: boolean | null;
+  mcEasyVehicles: GpsVehicleReading[];
   lastGpsSyncInfo: GpsSyncStatusInfo | null;
+  lastGpsError: string | null;
+  gpsIdSyncing: boolean;
+  gpsIdVehicles: GpsIdVehicleRecord[];
+  lastGpsIdSyncInfo: GpsIdSyncStatusInfo | null;
   firebaseOnline: boolean;
   authStatus: AuthStatus;
   user: User | null;
@@ -950,6 +1047,18 @@ interface FleetContextValue {
     autoSaveHigher?: boolean;
     silent?: boolean;
   }) => Promise<GpsSyncResult>;
+  fetchMcEasyVehicleTelemetry: (
+    plate: string,
+    externalId?: string
+  ) => Promise<GpsVehicleReading | null>;
+  createMcEasyLiveViewLink: (
+    plate: string,
+    externalId?: string
+  ) => Promise<McEasyLiveViewResult>;
+  syncGpsIdNow: (options?: {
+    autoSaveHigher?: boolean;
+    silent?: boolean;
+  }) => Promise<GpsIdSyncResult>;
   updateSettings: (patch: Partial<FleetSettings>) => Promise<void>;
   addAuthorizedUser: (input: AddAuthorizedUserInput) => Promise<AuthorizedUser>;
   updateAuthorizedUser: (
@@ -967,8 +1076,17 @@ export function FleetProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [gpsSyncing, setGpsSyncing] = useState(false);
+  const [mcEasyConfigured, setMcEasyConfigured] = useState<boolean | null>(
+    null
+  );
+  const [mcEasyVehicles, setMcEasyVehicles] = useState<GpsVehicleReading[]>([]);
   const [lastGpsSyncInfo, setLastGpsSyncInfo] =
     useState<GpsSyncStatusInfo | null>(null);
+  const [lastGpsError, setLastGpsError] = useState<string | null>(null);
+  const [gpsIdSyncing, setGpsIdSyncing] = useState(false);
+  const [gpsIdVehicles, setGpsIdVehicles] = useState<GpsIdVehicleRecord[]>([]);
+  const [lastGpsIdSyncInfo, setLastGpsIdSyncInfo] =
+    useState<GpsIdSyncStatusInfo | null>(null);
   const [firebaseOnline, setFirebaseOnline] = useState(true);
   const [authStatus, setAuthStatus] = useState<AuthStatus>('loading');
   const [user, setUser] = useState<User | null>(null);
@@ -992,6 +1110,7 @@ export function FleetProvider({ children }: { children: React.ReactNode }) {
     });
   const unauthorizedLatchRef = useRef(false);
   const gpsSyncInFlightRef = useRef<Promise<GpsSyncResult> | null>(null);
+  const gpsIdSyncInFlightRef = useRef<Promise<GpsIdSyncResult> | null>(null);
 
   const [units, setUnits] = useState<FleetUnit[]>([]);
   const [serviceTypes, setServiceTypes] = useState<ServiceType[]>([]);
@@ -1438,25 +1557,27 @@ export function FleetProvider({ children }: { children: React.ReactNode }) {
         let loadedUnits = allUnitsList.filter((u) => !u.isDeleted);
         let loadedTypes = allTypesList.filter((t) => !t.isDeleted);
 
-        if (loadedTypes.length === 0 && resolvedRole === 'Admin') {
-          const seeded = createInitialServiceTypes().map((st) => {
-            const meta = allTypesByIdRef.current.get(st.id);
-            return meta ? { ...st, createdAt: meta.createdAt } : st;
+        const coreSeed = createInitialServiceTypes();
+        const missingCoreTypes = coreSeed.filter(
+          (st) => !allTypesByIdRef.current.has(st.id)
+        );
+        if (missingCoreTypes.length > 0) {
+          if (resolvedRole === 'Admin') {
+            const batch = writeBatch(db);
+            missingCoreTypes.forEach((st) => {
+              const { id, ...payload } = st;
+              batch.set(doc(db, 'service_types', id), stripUndefined(payload));
+            });
+            await batch
+              .commit()
+              .catch((e) =>
+                handleFirestoreError(e, OperationType.WRITE, 'service_types')
+              );
+          }
+          missingCoreTypes.forEach((st) => {
+            allTypesByIdRef.current.set(st.id, st);
+            loadedTypes.push(st);
           });
-          const batch = writeBatch(db);
-          seeded.forEach((st) => {
-            const { id, ...payload } = st;
-            batch.set(doc(db, 'service_types', id), stripUndefined(payload));
-          });
-          await batch
-            .commit()
-            .catch((e) =>
-              handleFirestoreError(e, OperationType.WRITE, 'service_types')
-            );
-          loadedTypes = seeded;
-          seeded.forEach((st) => allTypesByIdRef.current.set(st.id, st));
-        } else if (loadedTypes.length === 0) {
-          loadedTypes = createInitialServiceTypes();
         }
 
         let loadedLogs = allLogsList.filter((l) => !l.isDeleted);
@@ -1809,6 +1930,10 @@ export function FleetProvider({ children }: { children: React.ReactNode }) {
           input.initialKm !== null && input.initialKm !== undefined
             ? input.initialKmDate || todayIso()
             : null,
+        filterSolarList: sanitizeFilterSolarList(input.filterSolarList),
+        filterOliIntervalOli: sanitizeFilterOliInterval(
+          input.filterOliIntervalOli
+        ),
         isDeleted: false,
         deletedAt: null,
         deletedBy: null,
@@ -1906,6 +2031,16 @@ export function FleetProvider({ children }: { children: React.ReactNode }) {
         tipe: patch.tipe
           ? patch.tipe.toUpperCase().replace(/\s+/g, ' ').trim()
           : existing.tipe,
+        ...(patch.filterSolarList !== undefined
+          ? { filterSolarList: sanitizeFilterSolarList(patch.filterSolarList) }
+          : {}),
+        ...(patch.filterOliIntervalOli !== undefined
+          ? {
+              filterOliIntervalOli: sanitizeFilterOliInterval(
+                patch.filterOliIntervalOli
+              ),
+            }
+          : {}),
         updatedAt: now,
         updatedBy: actorEmail,
       };
@@ -2521,7 +2656,7 @@ export function FleetProvider({ children }: { children: React.ReactNode }) {
       if (!existing) return;
       if (existing.isCore) {
         throw new Error(
-          'Jenis servis bawaan (Coolant & Oli Mesin) tidak dapat dihapus.'
+          'Jenis servis bawaan (Coolant, Oli Mesin & Filter Udara) tidak dapat dihapus.'
         );
       }
       const now = new Date().toISOString();
@@ -2577,23 +2712,55 @@ export function FleetProvider({ children }: { children: React.ReactNode }) {
 
       const now = new Date().toISOString();
       const logId = makeSafeId('slog');
-      const recorder = (input.dicatatOleh || '').trim() || actorEmail;
+      const recorder =
+        ((input.dicatatOleh || '').trim() || actorEmail || 'pengguna').slice(
+          0,
+          200
+        );
+      const cleanKm =
+        input.kmSaatServis !== null &&
+        input.kmSaatServis !== undefined &&
+        Number.isFinite(Number(input.kmSaatServis))
+          ? Math.max(0, Number(input.kmSaatServis))
+          : null;
+      const cleanLiter =
+        input.jumlahLiter !== null &&
+        input.jumlahLiter !== undefined &&
+        Number.isFinite(Number(input.jumlahLiter))
+          ? Math.max(0, Number(input.jumlahLiter))
+          : null;
+
+      const cleanFilterSolar =
+        input.jenisKegiatan === 'Ganti'
+          ? sanitizeFilterSolarList(input.filterSolarDiganti)
+          : null;
+      const cleanFilterOli =
+        input.jenisKegiatan === 'Ganti' && input.filterOliDiganti === true
+          ? true
+          : null;
+      const cleanKondisi =
+        input.jenisKegiatan === 'Cek/Bersihkan'
+          ? sanitizeKondisiTemuan(input.kondisiTemuan)
+          : null;
 
       const newLog: ServiceLog = {
         id: logId,
         unitId: unit.id,
-        noPol: unit.noPol,
+        noPol: unit.noPol.slice(0, 24),
         serviceTypeId: serviceType.id,
-        serviceTypeName: serviceType.nama,
+        serviceTypeName: serviceType.nama.slice(0, 80),
         tanggal: input.tanggal,
-        kmSaatServis: input.kmSaatServis,
+        kmSaatServis: cleanKm,
         jenisKegiatan: input.jenisKegiatan,
         itemDitambahkan:
           input.jenisKegiatan === 'Tambah'
             ? input.itemDitambahkan || 'Coolant'
             : null,
-        jumlahLiter: input.jumlahLiter ?? null,
-        catatan: input.catatan.trim(),
+        jumlahLiter: cleanLiter,
+        filterOliDiganti: cleanFilterOli,
+        filterSolarDiganti: cleanFilterSolar,
+        kondisiTemuan: cleanKondisi,
+        catatan: input.catatan.trim().slice(0, 500),
         dicatatOleh: recorder,
         isDeleted: false,
         createdAt: now,
@@ -2602,17 +2769,14 @@ export function FleetProvider({ children }: { children: React.ReactNode }) {
 
       let createdOdo: OdometerLog | null = null;
       let updatedUnit: FleetUnit | null = null;
+      const unitUpdatePatch: Partial<FleetUnit> = {};
 
-      if (
-        input.kmSaatServis !== null &&
-        input.kmSaatServis !== undefined &&
-        unit.odometerBerfungsi
-      ) {
+      if (cleanKm !== null && unit.odometerBerfungsi) {
         createdOdo = {
           id: makeSafeId('odo'),
           unitId: unit.id,
-          noPol: unit.noPol,
-          km: input.kmSaatServis,
+          noPol: unit.noPol.slice(0, 24),
+          km: cleanKm,
           tanggal: input.tanggal,
           sumber: 'servis',
           dicatatOleh: recorder,
@@ -2626,12 +2790,13 @@ export function FleetProvider({ children }: { children: React.ReactNode }) {
           input.tanggal >= unit.currentKmDate;
 
         if (shouldUpdateCurrent) {
+          unitUpdatePatch.currentKm = cleanKm;
+          unitUpdatePatch.currentKmDate = input.tanggal;
+          unitUpdatePatch.updatedAt = now;
+          unitUpdatePatch.updatedBy = recorder;
           updatedUnit = {
             ...unit,
-            currentKm: input.kmSaatServis,
-            currentKmDate: input.tanggal,
-            updatedAt: now,
-            updatedBy: recorder,
+            ...unitUpdatePatch,
           };
         }
       }
@@ -2642,11 +2807,12 @@ export function FleetProvider({ children }: { children: React.ReactNode }) {
           !baseUnit.bilasRadiatorTerakhir ||
           input.tanggal >= baseUnit.bilasRadiatorTerakhir
         ) {
+          unitUpdatePatch.bilasRadiatorTerakhir = input.tanggal;
+          unitUpdatePatch.updatedAt = now;
+          unitUpdatePatch.updatedBy = recorder;
           updatedUnit = {
             ...baseUnit,
-            bilasRadiatorTerakhir: input.tanggal,
-            updatedAt: now,
-            updatedBy: recorder,
+            ...unitUpdatePatch,
           };
         }
       }
@@ -2662,9 +2828,11 @@ export function FleetProvider({ children }: { children: React.ReactNode }) {
             stripUndefined(odoPayload)
           );
         }
-        if (updatedUnit) {
-          const { id: uId, ...uPayload } = updatedUnit;
-          batch.set(doc(db, 'units', uId), stripUndefined(uPayload));
+        if (updatedUnit && Object.keys(unitUpdatePatch).length > 0) {
+          batch.update(
+            doc(db, 'units', updatedUnit.id),
+            stripUndefined(unitUpdatePatch)
+          );
         }
         await batch
           .commit()
@@ -2708,7 +2876,9 @@ export function FleetProvider({ children }: { children: React.ReactNode }) {
         'service_logs',
         logId,
         `${input.jenisKegiatan} ${serviceType.nama} pada ${unit.noPol} (${input.tanggal})`
-      );
+      ).catch((err) => {
+        console.warn('Catatan servis tersimpan, namun audit log gagal:', err);
+      });
 
       return newLog;
     },
@@ -2726,6 +2896,19 @@ export function FleetProvider({ children }: { children: React.ReactNode }) {
       const unit = units.find((u) => u.id === existing.unitId);
 
       const now = new Date().toISOString();
+      const cleanFilterSolar =
+        input.jenisKegiatan === 'Ganti'
+          ? sanitizeFilterSolarList(input.filterSolarDiganti)
+          : null;
+      const cleanFilterOli =
+        input.jenisKegiatan === 'Ganti' && input.filterOliDiganti === true
+          ? true
+          : null;
+      const cleanKondisi =
+        input.jenisKegiatan === 'Cek/Bersihkan'
+          ? sanitizeKondisiTemuan(input.kondisiTemuan)
+          : null;
+
       const updatedLog: ServiceLog = {
         ...existing,
         tanggal: input.tanggal,
@@ -2736,6 +2919,9 @@ export function FleetProvider({ children }: { children: React.ReactNode }) {
             ? input.itemDitambahkan || 'Coolant'
             : null,
         jumlahLiter: input.jumlahLiter ?? null,
+        filterOliDiganti: cleanFilterOli,
+        filterSolarDiganti: cleanFilterSolar,
+        kondisiTemuan: cleanKondisi,
         catatan: input.catatan.trim(),
         dicatatOleh: (input.dicatatOleh || '').trim() || existing.dicatatOleh,
         updatedAt: now,
@@ -2996,11 +3182,12 @@ export function FleetProvider({ children }: { children: React.ReactNode }) {
         return gpsSyncInFlightRef.current;
       }
 
-      const autoSaveHigher = options?.autoSaveHigher !== false;
+      const canWriteOdo = userRole === 'Input' || userRole === 'Admin';
+      const autoSaveHigher = options?.autoSaveHigher !== false && canWriteOdo;
       const silent = options?.silent === true;
 
       const task = (async (): Promise<GpsSyncResult> => {
-        if (!user || (userRole !== 'Input' && userRole !== 'Admin')) {
+        if (!user) {
           return {
             configured: false,
             totalFetched: 0,
@@ -3031,6 +3218,10 @@ export function FleetProvider({ children }: { children: React.ReactNode }) {
               },
             });
             if (!statusRes.ok) {
+              setMcEasyConfigured(false);
+              setLastGpsError(
+                'Status koneksi McEasy tidak dapat diperiksa dari server.'
+              );
               return {
                 configured: false,
                 totalFetched: 0,
@@ -3051,6 +3242,10 @@ export function FleetProvider({ children }: { children: React.ReactNode }) {
               configured?: boolean;
             } | null;
             if (!statusData?.configured) {
+              setMcEasyConfigured(false);
+              setLastGpsError(
+                'Token API McEasy (MCEASY_API_TOKEN) belum dipasang atau tidak valid di Secrets server.'
+              );
               return {
                 configured: false,
                 totalFetched: 0,
@@ -3067,6 +3262,7 @@ export function FleetProvider({ children }: { children: React.ReactNode }) {
                 syncedAt: new Date().toISOString(),
               };
             }
+            setMcEasyConfigured(true);
           }
 
           const res = await fetch('/api/gps/mceasy/odometer', {
@@ -3085,6 +3281,12 @@ export function FleetProvider({ children }: { children: React.ReactNode }) {
           } | null;
 
           if (!res.ok) {
+            const errMsg =
+              data?.error || 'Gagal menarik data odometer dari API McEasy.';
+            if (res.status === 412) {
+              setMcEasyConfigured(false);
+            }
+            setLastGpsError(errMsg);
             if (silent && res.status === 412) {
               return {
                 configured: false,
@@ -3102,12 +3304,13 @@ export function FleetProvider({ children }: { children: React.ReactNode }) {
                 syncedAt: new Date().toISOString(),
               };
             }
-            throw new Error(
-              data?.error || 'Gagal menarik data odometer dari API McEasy.'
-            );
+            throw new Error(errMsg);
           }
 
+          setMcEasyConfigured(true);
+          setLastGpsError(null);
           const gpsList = data?.vehicles || [];
+          setMcEasyVehicles(gpsList);
           const activeUnits = units.filter((u) => !u.isDeleted && u.aktif);
           const toCompactPol = (s: string) =>
             String(s || '')
@@ -3230,10 +3433,12 @@ export function FleetProvider({ children }: { children: React.ReactNode }) {
             skippedDrops,
           });
 
-          try {
-            sessionStorage.setItem('mms_mceasy_auto_sync_ts', String(Date.now()));
-          } catch {
-            // Abaikan jika sessionStorage tidak tersedia
+          if (autoSaveHigher) {
+            try {
+              sessionStorage.setItem('mms_mceasy_auto_sync_ts', String(Date.now()));
+            } catch {
+              // Abaikan jika sessionStorage tidak tersedia
+            }
           }
 
           return {
@@ -3251,6 +3456,13 @@ export function FleetProvider({ children }: { children: React.ReactNode }) {
             dropCandidates,
             syncedAt,
           };
+        } catch (err) {
+          setLastGpsError(
+            err instanceof Error
+              ? err.message
+              : 'Gagal menarik data dari API McEasy.'
+          );
+          throw err;
         } finally {
           setGpsSyncing(false);
         }
@@ -3266,6 +3478,163 @@ export function FleetProvider({ children }: { children: React.ReactNode }) {
     [addOdometerBatch, odometerLogs, units, user, userRole]
   );
 
+  const fetchMcEasyVehicleTelemetry = useCallback(
+    async (
+      plate: string,
+      externalId?: string
+    ): Promise<GpsVehicleReading | null> => {
+      if (!user) return null;
+      const idToken = await user.getIdToken();
+      const params = new URLSearchParams();
+      if (plate.trim()) params.set('plate', plate.trim());
+      if (externalId?.trim()) params.set('externalId', externalId.trim());
+
+      const res = await fetch(
+        `/api/gps/mceasy/vehicle-telemetry?${params.toString()}`,
+        {
+          method: 'GET',
+          headers: {
+            Accept: 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+        }
+      );
+
+      const data = (await res.json().catch(() => null)) as {
+        error?: string;
+        vehicle?: GpsVehicleReading;
+      } | null;
+
+      if (!res.ok || !data?.vehicle) {
+        if (res.status === 412) {
+          setMcEasyConfigured(false);
+        }
+        // Jangan menimpa error global McEasy jika hanya 1 unit tidak terdaftar di McEasy (mis. unit GPS.id)
+        if (data?.error && res.status !== 404) {
+          setLastGpsError(data.error);
+        }
+        return null;
+      }
+
+      const fresh = data.vehicle;
+      setMcEasyConfigured(true);
+      setLastGpsError(null);
+      setMcEasyVehicles((prev) => {
+        const toComp = (s: string) =>
+          String(s || '')
+            .toUpperCase()
+            .replace(/[^A-Z0-9]+/g, '');
+        const freshComp = toComp(fresh.noPol || fresh.noPolRaw);
+        const idx = prev.findIndex(
+          (v) =>
+            (fresh.externalId && v.externalId === fresh.externalId) ||
+            (freshComp &&
+              (toComp(v.noPol) === freshComp ||
+                toComp(v.noPolRaw) === freshComp))
+        );
+        if (idx === -1) {
+          return [...prev, fresh];
+        }
+        const existing = prev[idx];
+        const merged: GpsVehicleReading = {
+          externalId: fresh.externalId || existing.externalId,
+          imei: fresh.imei || existing.imei,
+          noPolRaw: fresh.noPolRaw || existing.noPolRaw,
+          noPol: fresh.noPol || existing.noPol,
+          km: fresh.km !== null ? fresh.km : existing.km,
+          tanggal: fresh.tanggal || existing.tanggal,
+          vehicleName: fresh.vehicleName || existing.vehicleName,
+          driverName: fresh.driverName || existing.driverName,
+          status: fresh.status || existing.status,
+          acc: fresh.acc !== null ? fresh.acc : existing.acc,
+          latitude:
+            fresh.latitude !== null ? fresh.latitude : existing.latitude,
+          longitude:
+            fresh.longitude !== null ? fresh.longitude : existing.longitude,
+          speed: fresh.speed !== null ? fresh.speed : existing.speed,
+          lastUpdate: fresh.lastUpdate || existing.lastUpdate,
+          address: fresh.address || existing.address,
+          isOffline:
+            fresh.isOffline !== undefined && fresh.isOffline !== null
+              ? fresh.isOffline
+              : existing.isOffline,
+          gpsSignal: fresh.gpsSignal || existing.gpsSignal,
+          gsmSignal: fresh.gsmSignal || existing.gsmSignal,
+          satellites:
+            fresh.satellites !== undefined && fresh.satellites !== null
+              ? fresh.satellites
+              : existing.satellites,
+          offlineSince: fresh.offlineSince || existing.offlineSince,
+          offlineCount7d:
+            fresh.offlineCount7d !== undefined && fresh.offlineCount7d !== null
+              ? fresh.offlineCount7d
+              : existing.offlineCount7d,
+          offlineDurationSec:
+            fresh.offlineDurationSec !== undefined &&
+            fresh.offlineDurationSec !== null
+              ? fresh.offlineDurationSec
+              : existing.offlineDurationSec,
+        };
+        const next = [...prev];
+        next[idx] = merged;
+        return next;
+      });
+      return fresh;
+    },
+    [user]
+  );
+
+  const createMcEasyLiveViewLink = useCallback(
+    async (
+      plate: string,
+      externalId?: string
+    ): Promise<McEasyLiveViewResult> => {
+      if (!user) {
+        throw new Error('Silakan login terlebih dahulu untuk membuat link live tracking.');
+      }
+      const cleanPlate = plate.trim();
+      if (!cleanPlate) {
+        throw new Error('Nomor polisi kendaraan belum tersedia.');
+      }
+      const idToken = await user.getIdToken();
+      const res = await fetch('/api/gps/mceasy/live-view', {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          plate: cleanPlate,
+          externalId: externalId?.trim() || undefined,
+        }),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        error?: string;
+        url?: string;
+        expiresAt?: string | null;
+        licensePlate?: string;
+      } | null;
+
+      if (!res.ok || !data?.url) {
+        if (res.status === 412) {
+          setMcEasyConfigured(false);
+        }
+        throw new Error(
+          data?.error ||
+            'Gagal membuat link live tracking sementara dari McEasy.'
+        );
+      }
+
+      return {
+        url: data.url,
+        expiresAt: data.expiresAt || null,
+        licensePlate: data.licensePlate || cleanPlate,
+      };
+    },
+    [user]
+  );
+
   const syncGpsRef = useRef(syncGpsOdometerNow);
   syncGpsRef.current = syncGpsOdometerNow;
 
@@ -3273,34 +3642,35 @@ export function FleetProvider({ children }: { children: React.ReactNode }) {
     if (
       authStatus !== 'authenticated' ||
       !user ||
-      (userRole !== 'Admin' && userRole !== 'Input') ||
       units.length === 0
     ) {
       return;
     }
 
+    const canWriteOdo = userRole === 'Admin' || userRole === 'Input';
     const AUTO_COOLDOWN_MS = 5 * 60 * 1000;
     const INTERVAL_MS = 15 * 60 * 1000;
 
-    let shouldRunInitial = true;
+    let shouldSaveInitial = canWriteOdo;
     try {
       const lastTs = Number(
         sessionStorage.getItem('mms_mceasy_auto_sync_ts') || '0'
       );
       if (lastTs > 0 && Date.now() - lastTs < AUTO_COOLDOWN_MS) {
-        shouldRunInitial = false;
+        shouldSaveInitial = false;
       }
     } catch {
       // Abaikan
     }
 
-    if (shouldRunInitial) {
-      syncGpsRef
-        .current({ autoSaveHigher: true, silent: true })
-        .catch((err) => {
-          console.warn('Sinkronisasi otomatis GPS McEasy dilewati:', err);
-        });
-    }
+    // Jika cooldown masih aktif setelah refresh halaman, tetap tarik telemetri read-only agar data Unit Detail terisi
+    syncGpsRef
+      .current({ autoSaveHigher: shouldSaveInitial, silent: true })
+      .catch((err) => {
+        console.warn('Sinkronisasi otomatis GPS McEasy dilewati:', err);
+      });
+
+    if (!canWriteOdo) return;
 
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'hidden') return;
@@ -3312,6 +3682,321 @@ export function FleetProvider({ children }: { children: React.ReactNode }) {
     }, INTERVAL_MS);
 
     return () => {
+      window.clearInterval(timer);
+    };
+  }, [authStatus, user, userRole, units.length > 0]);
+
+  const syncGpsIdNow = useCallback(
+    async (options?: {
+      autoSaveHigher?: boolean;
+      silent?: boolean;
+    }): Promise<GpsIdSyncResult> => {
+      if (gpsIdSyncInFlightRef.current) {
+        return gpsIdSyncInFlightRef.current;
+      }
+
+      const canWriteOdo = userRole === 'Input' || userRole === 'Admin';
+      const autoSaveHigher = options?.autoSaveHigher !== false && canWriteOdo;
+      const silent = options?.silent === true;
+
+      const task = (async (): Promise<GpsIdSyncResult> => {
+        if (!user) {
+          return {
+            configured: false,
+            totalFetched: 0,
+            matched: 0,
+            updated: 0,
+            unchanged: 0,
+            skippedDrops: 0,
+            skippedNoOdo: 0,
+            skippedOdoNonaktif: 0,
+            unmatchedCount: 0,
+            sampleUnmatched: [],
+            vehicles: [],
+            dropCandidates: [],
+            syncedAt: new Date().toISOString(),
+            tokenIssuedAt: null,
+            tokenExpiresAt: null,
+          };
+        }
+
+        setGpsIdSyncing(true);
+        try {
+          const idToken = await user.getIdToken();
+
+          if (silent) {
+            const status = await fetchGpsIdStatus(idToken).catch(() => null);
+            if (!status?.configured) {
+              return {
+                configured: false,
+                totalFetched: 0,
+                matched: 0,
+                updated: 0,
+                unchanged: 0,
+                skippedDrops: 0,
+                skippedNoOdo: 0,
+                skippedOdoNonaktif: 0,
+                unmatchedCount: 0,
+                sampleUnmatched: [],
+                vehicles: [],
+                dropCandidates: [],
+                syncedAt: new Date().toISOString(),
+                tokenIssuedAt: null,
+                tokenExpiresAt: null,
+              };
+            }
+          }
+
+          let resData;
+          try {
+            resData = await fetchGpsIdVehicles(idToken);
+          } catch (err) {
+            const errWithStatus = err as Error & { status?: number };
+            const msg = err instanceof Error ? err.message : '';
+            if (
+              silent &&
+              (errWithStatus.status === 412 ||
+                msg.includes('belum dipasang') ||
+                msg.includes('belum terbaca'))
+            ) {
+              return {
+                configured: false,
+                totalFetched: 0,
+                matched: 0,
+                updated: 0,
+                unchanged: 0,
+                skippedDrops: 0,
+                skippedNoOdo: 0,
+                skippedOdoNonaktif: 0,
+                unmatchedCount: 0,
+                sampleUnmatched: [],
+                vehicles: [],
+                dropCandidates: [],
+                syncedAt: new Date().toISOString(),
+                tokenIssuedAt: null,
+                tokenExpiresAt: null,
+              };
+            }
+            throw err;
+          }
+
+          const gpsList = resData.vehicles || [];
+          setGpsIdVehicles(gpsList);
+
+          const activeUnits = units.filter((u) => !u.isDeleted && u.aktif);
+          const toCompactPol = (s: string) =>
+            String(s || '')
+              .toUpperCase()
+              .replace(/[^A-Z0-9]+/g, '');
+          const unitByPol = new Map(
+            activeUnits.map((u) => [normalizeNoPol(u.noPol), u])
+          );
+          const unitByCompactPol = new Map(
+            activeUnits.map((u) => [toCompactPol(u.noPol), u])
+          );
+          const matchUnit = (gv: GpsIdVehicleRecord): FleetUnit | undefined => {
+            const direct = unitByPol.get(normalizeNoPol(gv.noPol || gv.plate));
+            if (direct) return direct;
+            const compact =
+              unitByCompactPol.get(toCompactPol(gv.plate)) ||
+              unitByCompactPol.get(toCompactPol(gv.noPol)) ||
+              unitByCompactPol.get(toCompactPol(gv.device_name));
+            if (compact) return compact;
+
+            for (const src of [gv.plate, gv.noPol, gv.device_name]) {
+              if (!src) continue;
+              const matches = src
+                .toUpperCase()
+                .matchAll(
+                  /([A-Z]{1,2})\s*[-.]?\s*(\d{1,4})\s*[-.]?\s*([A-Z]{1,3})/g
+                );
+              for (const m of matches) {
+                const candidate = `${m[1]}${m[2]}${m[3]}`;
+                const found = unitByCompactPol.get(candidate);
+                if (found) return found;
+              }
+            }
+            return undefined;
+          };
+
+          const today = todayIso();
+          let matched = 0;
+          let unchanged = 0;
+          let skippedDrops = 0;
+          let skippedNoOdo = 0;
+          let skippedOdoNonaktif = 0;
+          let unmatchedCount = 0;
+          const sampleUnmatched: string[] = [];
+
+          const entriesToSave: BulkOdometerEntry[] = [];
+          const seenUnitIds = new Set<string>();
+          const dropCandidates: GpsIdSyncResult['dropCandidates'] = [];
+
+          for (const gv of gpsList) {
+            const unit = matchUnit(gv);
+            if (!unit) {
+              unmatchedCount++;
+              if (sampleUnmatched.length < 5) {
+                const label = (gv.plate || gv.device_name || gv.imei || '').trim();
+                if (label) sampleUnmatched.push(label);
+              }
+              continue;
+            }
+            if (!unit.odometerBerfungsi) {
+              skippedOdoNonaktif++;
+              continue;
+            }
+            if (
+              gv.mileage === null ||
+              gv.mileage === undefined ||
+              Number.isNaN(gv.mileage) ||
+              gv.mileage < 0
+            ) {
+              skippedNoOdo++;
+              continue;
+            }
+            if (seenUnitIds.has(unit.id)) continue;
+            seenUnitIds.add(unit.id);
+
+            const roundedKm = Math.round(gv.mileage);
+            const rawDate = gv.tanggal || today;
+            const safeDate = rawDate > today ? today : rawDate;
+            const prevKm = getLatestOdometerForUnit(unit, odometerLogs).km;
+            matched++;
+
+            if (prevKm === null || roundedKm > prevKm) {
+              entriesToSave.push({
+                unitId: unit.id,
+                km: roundedKm,
+                tanggal: safeDate,
+              });
+            } else if (roundedKm === prevKm) {
+              unchanged++;
+            } else {
+              skippedDrops++;
+              dropCandidates.push({
+                unitId: unit.id,
+                noPol: unit.noPol,
+                gpsKm: roundedKm,
+                prevKm,
+                tanggal: safeDate,
+                status: gv.acc === true ? 'ACC Nyala' : gv.acc === false ? 'ACC Mati' : '',
+              });
+            }
+          }
+
+          let updated = 0;
+          if (autoSaveHigher && entriesToSave.length > 0) {
+            updated = await addOdometerBatch(entriesToSave, 'impor');
+            if (silent && updated > 0) {
+              setLastAutoSyncNotice(
+                `Sinkronisasi GPS.id otomatis: ${updated} unit diperbarui ke KM terbaru.`
+              );
+            }
+          }
+
+          const syncedAt = resData.syncedAt || new Date().toISOString();
+          setLastGpsIdSyncInfo({
+            syncedAt,
+            totalFetched: gpsList.length,
+            matched,
+            updated,
+            unchanged,
+            skippedDrops,
+            tokenIssuedAt: resData.tokenIssuedAt,
+            tokenExpiresAt: resData.tokenExpiresAt,
+          });
+
+          if (autoSaveHigher) {
+            try {
+              sessionStorage.setItem('mms_gpsid_auto_sync_ts', String(Date.now()));
+            } catch {
+              // Abaikan
+            }
+          }
+
+          return {
+            configured: true,
+            totalFetched: gpsList.length,
+            matched,
+            updated,
+            unchanged,
+            skippedDrops,
+            skippedNoOdo,
+            skippedOdoNonaktif,
+            unmatchedCount,
+            sampleUnmatched,
+            vehicles: gpsList,
+            dropCandidates,
+            syncedAt,
+            tokenIssuedAt: resData.tokenIssuedAt,
+            tokenExpiresAt: resData.tokenExpiresAt,
+          };
+        } finally {
+          setGpsIdSyncing(false);
+        }
+      })();
+
+      gpsIdSyncInFlightRef.current = task;
+      try {
+        return await task;
+      } finally {
+        gpsIdSyncInFlightRef.current = null;
+      }
+    },
+    [addOdometerBatch, odometerLogs, units, user, userRole]
+  );
+
+  const syncGpsIdRef = useRef(syncGpsIdNow);
+  syncGpsIdRef.current = syncGpsIdNow;
+
+  useEffect(() => {
+    if (authStatus !== 'authenticated' || !user || units.length === 0) {
+      return;
+    }
+
+    const canWriteOdo = userRole === 'Admin' || userRole === 'Input';
+    const AUTO_COOLDOWN_MS = 5 * 60 * 1000;
+    const INTERVAL_MS = 15 * 60 * 1000;
+
+    let shouldSaveInitial = canWriteOdo;
+    try {
+      const lastTs = Number(
+        sessionStorage.getItem('mms_gpsid_auto_sync_ts') || '0'
+      );
+      if (lastTs > 0 && Date.now() - lastTs < AUTO_COOLDOWN_MS) {
+        shouldSaveInitial = false;
+      }
+    } catch {
+      // Abaikan
+    }
+
+    // Jika cooldown masih aktif setelah refresh halaman, tetap tarik daftar GPS.id read-only agar kartu Telemetri GPS.id tetap muncul
+    const initialDelayTimer = window.setTimeout(() => {
+      syncGpsIdRef
+        .current({ autoSaveHigher: shouldSaveInitial, silent: true })
+        .catch((err) => {
+          console.warn('Sinkronisasi otomatis GPS.id dilewati:', err);
+        });
+    }, 2500);
+
+    if (!canWriteOdo) {
+      return () => {
+        window.clearTimeout(initialDelayTimer);
+      };
+    }
+
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'hidden') return;
+      syncGpsIdRef
+        .current({ autoSaveHigher: true, silent: true })
+        .catch((err) => {
+          console.warn('Sinkronisasi berkala GPS.id dilewati:', err);
+        });
+    }, INTERVAL_MS);
+
+    return () => {
+      window.clearTimeout(initialDelayTimer);
       window.clearInterval(timer);
     };
   }, [authStatus, user, userRole, units.length > 0]);
@@ -3871,7 +4556,13 @@ export function FleetProvider({ children }: { children: React.ReactNode }) {
       loading,
       syncing,
       gpsSyncing,
+      mcEasyConfigured,
+      mcEasyVehicles,
       lastGpsSyncInfo,
+      lastGpsError,
+      gpsIdSyncing,
+      gpsIdVehicles,
+      lastGpsIdSyncInfo,
       firebaseOnline,
       authStatus,
       user,
@@ -3912,6 +4603,9 @@ export function FleetProvider({ children }: { children: React.ReactNode }) {
       softDeleteServiceLog,
       addOdometerBatch,
       syncGpsOdometerNow,
+      fetchMcEasyVehicleTelemetry,
+      createMcEasyLiveViewLink,
+      syncGpsIdNow,
       updateSettings,
       addAuthorizedUser,
       updateAuthorizedUser,
@@ -3923,7 +4617,13 @@ export function FleetProvider({ children }: { children: React.ReactNode }) {
       loading,
       syncing,
       gpsSyncing,
+      mcEasyConfigured,
+      mcEasyVehicles,
       lastGpsSyncInfo,
+      lastGpsError,
+      gpsIdSyncing,
+      gpsIdVehicles,
+      lastGpsIdSyncInfo,
       firebaseOnline,
       authStatus,
       user,
@@ -3964,6 +4664,9 @@ export function FleetProvider({ children }: { children: React.ReactNode }) {
       softDeleteServiceLog,
       addOdometerBatch,
       syncGpsOdometerNow,
+      fetchMcEasyVehicleTelemetry,
+      createMcEasyLiveViewLink,
+      syncGpsIdNow,
       updateSettings,
       addAuthorizedUser,
       updateAuthorizedUser,

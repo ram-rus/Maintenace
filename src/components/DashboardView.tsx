@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
   AlertCircle,
+  CheckCircle2,
   Download,
   Droplets,
   FileSpreadsheet,
@@ -16,16 +17,20 @@ import { useFleet } from '../context/FleetContext';
 import { getFriendlyFirestoreErrorMessage } from '../firebase';
 import { ActiveStatusExportFilter } from './ExportModal';
 import {
+  ServiceLog,
   ServiceStatusCode,
   ServiceType,
   UnitServiceEvaluation,
 } from '../types/fleet';
 import {
+  FilterComponentHistory,
   evaluateUnitLeak,
   evaluateUnitService,
   formatKm,
   formatTanggalId,
   getAllAvailableUnitTypes,
+  getFilterComponentHistory,
+  getUnitFilterSolarList,
   isCoolantService,
   isOliMesinService,
   sortEvaluationsForPriorityList,
@@ -48,12 +53,16 @@ export function DashboardView({
   onOpenImport,
   onOpenAddUnit,
   onOpenExport,
+  recentSavedService,
+  onDismissRecentSaved,
 }: {
   onSelectUnit: (unitId: string) => void;
   onOpenCatatServis: (unitId?: string, serviceTypeId?: string) => void;
   onOpenImport: () => void;
   onOpenAddUnit: () => void;
   onOpenExport: (filter: ActiveStatusExportFilter) => void;
+  recentSavedService?: { log: ServiceLog; mode: 'create' | 'update' } | null;
+  onDismissRecentSaved?: () => void;
 }) {
   const {
     units,
@@ -153,6 +162,39 @@ export function DashboardView({
     });
     return count;
   }, [leakByUnitId]);
+
+  const latestNonGantiByUnitAndService = useMemo(() => {
+    const map = new Map<string, ServiceLog>();
+    serviceLogs.forEach((l) => {
+      if (l.isDeleted || l.jenisKegiatan === 'Ganti') return;
+      const key = `${l.unitId}|${l.serviceTypeId}`;
+      const existing = map.get(key);
+      if (
+        !existing ||
+        l.tanggal > existing.tanggal ||
+        (l.tanggal === existing.tanggal && l.createdAt > existing.createdAt)
+      ) {
+        map.set(key, l);
+      }
+    });
+    return map;
+  }, [serviceLogs]);
+
+  const filterHistoryByUnitId = useMemo(() => {
+    const map = new Map<string, FilterComponentHistory>();
+    activeUnits.forEach((u) => {
+      map.set(u.id, getFilterComponentHistory(u, serviceLogs));
+    });
+    return map;
+  }, [activeUnits, serviceLogs]);
+
+  const recentSavedUnit = useMemo(
+    () =>
+      recentSavedService
+        ? units.find((u) => u.id === recentSavedService.log.unitId) || null
+        : null,
+    [recentSavedService, units]
+  );
 
   const handleLoadSample = async () => {
     setSampleError(null);
@@ -457,6 +499,68 @@ export function DashboardView({
         </div>
       )}
 
+      {recentSavedService && (
+        <div className="bg-emerald-50 border border-emerald-300 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-emerald-900">
+          <div className="flex items-start gap-2.5">
+            <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+            <div className="space-y-0.5">
+              <div className="font-bold text-sm text-emerald-950">
+                Catatan Servis Tersimpan ({recentSavedService.log.noPol})
+              </div>
+              <p>
+                {recentSavedService.log.jenisKegiatan}{' '}
+                {recentSavedService.log.serviceTypeName}
+                {recentSavedService.log.jenisKegiatan === 'Tambah' &&
+                recentSavedService.log.itemDitambahkan
+                  ? ` (${recentSavedService.log.itemDitambahkan})`
+                  : ''}{' '}
+                pada{' '}
+                <strong>
+                  {formatTanggalId(recentSavedService.log.tanggal)}
+                </strong>
+                {recentSavedService.log.kmSaatServis !== null &&
+                  recentSavedService.log.kmSaatServis !== undefined &&
+                  ` · KM ${formatKm(recentSavedService.log.kmSaatServis)}`}
+                {recentSavedService.log.jumlahLiter !== null &&
+                  recentSavedService.log.jumlahLiter !== undefined &&
+                  ` · ${recentSavedService.log.jumlahLiter} L`}
+                {recentSavedService.log.filterOliDiganti &&
+                  ' · Filter Oli diganti'}
+                {recentSavedService.log.filterSolarDiganti &&
+                  recentSavedService.log.filterSolarDiganti.length > 0 &&
+                  ` · Filter Solar: ${recentSavedService.log.filterSolarDiganti.join(', ')}`}
+                {recentSavedService.log.kondisiTemuan &&
+                  ` · Kondisi: ${recentSavedService.log.kondisiTemuan}`}
+                {recentSavedUnit &&
+                  !recentSavedUnit.aktif &&
+                  ' · Catatan: unit ini berstatus Nonaktif sehingga tidak tampil di daftar Dashboard.'}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                const targetUnitId = recentSavedService.log.unitId;
+                onDismissRecentSaved?.();
+                onSelectUnit(targetUnitId);
+              }}
+              className="min-h-[38px] px-3 py-1.5 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800"
+            >
+              Lihat Detail Unit
+            </button>
+            <button
+              type="button"
+              onClick={() => onDismissRecentSaved?.()}
+              aria-label="Tutup notifikasi"
+              className="min-h-[38px] min-w-[38px] flex items-center justify-center text-emerald-700 hover:bg-emerald-100 rounded-lg"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {(bannerSuccess || lastAutoSyncNotice) && (
         <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-4 py-3 flex items-center justify-between gap-3 text-xs font-medium text-emerald-800">
           <span>{bannerSuccess || lastAutoSyncNotice}</span>
@@ -475,12 +579,12 @@ export function DashboardView({
       )}
 
       {/* Header ringkas dashboard */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+      <div className="bg-white rounded-xl p-4 sm:p-5 shadow-[0_1px_4px_rgba(15,23,42,0.05)] border border-slate-200/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+          <h1 className="font-display text-lg sm:text-xl font-bold text-[#0f172a] tracking-tight">
             Pantauan Jadwal Servis Armada
           </h1>
-          <p className="text-sm text-slate-600 mt-0.5">
+          <p className="text-xs sm:text-sm text-[#64748b] mt-0.5">
             {activeUnits.length} unit aktif dipantau · Diurutkan dari prioritas
             servis paling mendesak
           </p>
@@ -499,16 +603,16 @@ export function DashboardView({
                 unitAktifMode: 'aktif',
               })
             }
-            className="min-h-[44px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
+            className="min-h-[42px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-[#0f172a] bg-[#f2f4f6] rounded-lg hover:bg-[#e6e8ea] transition-colors"
           >
-            <Download className="w-4 h-4" />
+            <Download className="w-4 h-4 text-[#64748b]" />
             Ekspor Excel / CSV
           </button>
           {isAdmin && (
             <button
               type="button"
               onClick={onOpenImport}
-              className="min-h-[44px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
+              className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#0037b0] rounded-lg hover:bg-[#1d4ed8] transition-colors shadow-xs"
             >
               <FileSpreadsheet className="w-4 h-4" />
               Impor Excel
@@ -518,7 +622,11 @@ export function DashboardView({
       </div>
 
       {/* 1. Kartu Ringkasan per Jenis Servis + 2. Kartu Khusus Lewat 2 Servis */}
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+      <div
+        className={`grid grid-cols-1 md:grid-cols-2 ${
+          serviceTypes.length <= 3 ? 'xl:grid-cols-4' : 'xl:grid-cols-3'
+        } gap-4 items-stretch`}
+      >
         {serviceTypes.map((st) => {
           const evals = evaluationsByService.get(st.id) || [];
           const counts: Record<ServiceStatusCode, number> = {
@@ -533,21 +641,27 @@ export function DashboardView({
           evals.forEach((ev) => {
             counts[ev.status]++;
           });
-          const statusesToShow: ServiceStatusCode[] = isCoolantService(st)
-            ? [...CORE_STATUS_ORDER, 'Air Biasa']
-            : CORE_STATUS_ORDER;
+          const hasAirBiasa = isCoolantService(st);
+          const airBiasaMeta = STATUS_META['Air Biasa'];
+
+          const totalForBar = evals.length || 1;
+          const pctAman = (counts.Aman / totalForBar) * 100;
+          const pctWarn =
+            ((counts.Waspada + counts.Segera) / totalForBar) * 100;
+          const pctOverdue = (counts['Lewat Jadwal'] / totalForBar) * 100;
+          const pctOther = Math.max(0, 100 - pctAman - pctWarn - pctOverdue);
 
           return (
             <div
               key={st.id}
-              className="bg-white border border-slate-200 rounded-xl p-4 space-y-3"
+              className="bg-white rounded-xl p-4 sm:p-5 shadow-[0_1px_4px_rgba(15,23,42,0.05)] border border-slate-200/70 flex flex-col gap-3"
             >
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-base font-bold text-slate-900">
+              <div className="flex items-start justify-between gap-2 min-h-[42px]">
+                <div className="min-w-0">
+                  <h2 className="font-display text-base font-bold text-[#0f172a] truncate">
                     {st.nama}
                   </h2>
-                  <p className="text-xs text-slate-500 font-mono-tabular">
+                  <p className="text-[11px] text-[#64748b] font-mono-tabular mt-0.5 truncate">
                     {st.intervalKm
                       ? `${st.intervalKm.toLocaleString('id-ID')} km`
                       : 'Tanpa batas KM'}{' '}
@@ -563,18 +677,46 @@ export function DashboardView({
                     setFilterStatus('SEMUA');
                     setOnlyDoubleOverdue(false);
                   }}
-                  className={`min-h-[36px] px-2.5 py-1 text-xs font-semibold rounded-md border transition-colors ${
+                  className={`min-h-[34px] px-2.5 py-1 text-[11px] font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
                     focusedServiceId === st.id
-                      ? 'bg-slate-900 text-white border-slate-900'
-                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                      ? 'bg-[#0037b0] text-white shadow-xs'
+                      : 'bg-[#f2f4f6] text-[#434655] hover:bg-[#e6e8ea]'
                   }`}
                 >
-                  {focusedServiceId === st.id ? 'Tampilkan Semua' : 'Fokus Daftar'}
+                  {focusedServiceId === st.id ? 'Semua' : 'Fokus Daftar'}
                 </button>
               </div>
 
-              <div className="grid grid-cols-3 gap-2">
-                {statusesToShow.map((statusCode) => {
+              {/* Batang proporsi status armada */}
+              <div className="w-full h-2 rounded-full bg-[#e6e8ea] overflow-hidden flex shrink-0">
+                {pctAman > 0 && (
+                  <div
+                    className="bg-[#10b981] h-full"
+                    style={{ width: `${pctAman}%` }}
+                  />
+                )}
+                {pctWarn > 0 && (
+                  <div
+                    className="bg-[#f59e0b] h-full"
+                    style={{ width: `${pctWarn}%` }}
+                  />
+                )}
+                {pctOverdue > 0 && (
+                  <div
+                    className="bg-[#ef4444] h-full"
+                    style={{ width: `${pctOverdue}%` }}
+                  />
+                )}
+                {pctOther > 0 && (
+                  <div
+                    className="bg-slate-400 h-full"
+                    style={{ width: `${pctOther}%` }}
+                  />
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                {CORE_STATUS_ORDER.map((statusCode) => {
                   const meta = STATUS_META[statusCode];
                   const count = counts[statusCode];
                   return (
@@ -582,9 +724,9 @@ export function DashboardView({
                       key={statusCode}
                       type="button"
                       onClick={() => handleSummaryCardClick(st, statusCode)}
-                      className={`min-h-[54px] text-left p-2 rounded-lg border transition-colors ${meta.cardClass}`}
+                      className={`min-h-[52px] text-left px-2.5 py-2 rounded-lg border transition-colors ${meta.cardClass}`}
                     >
-                      <div className="text-lg font-bold font-mono-tabular leading-none">
+                      <div className="text-base font-bold font-mono-tabular leading-none">
                         {count}
                       </div>
                       <div className="text-[11px] font-medium mt-1 truncate">
@@ -594,38 +736,53 @@ export function DashboardView({
                   );
                 })}
               </div>
+
+              {hasAirBiasa && (
+                <button
+                  type="button"
+                  onClick={() => handleSummaryCardClick(st, 'Air Biasa')}
+                  className={`w-full min-h-[40px] flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg border text-left transition-colors mt-auto ${airBiasaMeta.cardClass}`}
+                >
+                  <span className="text-[11px] font-semibold">
+                    {airBiasaMeta.label}
+                  </span>
+                  <span className="text-sm font-bold font-mono-tabular">
+                    {counts['Air Biasa']}
+                  </span>
+                </button>
+              )}
             </div>
           );
         })}
 
         {/* Kartu Khusus: Lewat Jadwal di Dua Servis Sekaligus + Info Curiga Bocor */}
-        <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col justify-between gap-3">
-          <div>
-            <h2 className="text-base font-bold text-slate-900">
+        <div className="bg-white rounded-xl p-4 sm:p-5 shadow-[0_1px_4px_rgba(15,23,42,0.05)] border border-slate-200/70 flex flex-col gap-3">
+          <div className="min-h-[42px]">
+            <h2 className="font-display text-base font-bold text-[#0f172a]">
               Peringatan Gabungan
             </h2>
-            <p className="text-xs text-slate-500">
+            <p className="text-[11px] text-[#64748b] mt-0.5">
               Prioritas tindakan bengkel segera
             </p>
           </div>
 
-          <div className="space-y-2.5">
+          <div className="flex-1 flex flex-col gap-2.5 justify-start">
             <button
               type="button"
               onClick={handleDoubleOverdueClick}
-              className={`w-full min-h-[64px] flex items-center justify-between gap-3 p-3 rounded-lg border text-left transition-colors ${
+              className={`w-full flex-1 min-h-[82px] flex items-center justify-between gap-3 p-3.5 rounded-lg border text-left transition-colors ${
                 onlyDoubleOverdue
-                  ? 'bg-red-700 text-white border-red-800'
-                  : 'bg-red-50/80 hover:bg-red-100/80 text-red-900 border-red-200'
+                  ? 'bg-[#ba1a1a] text-white border-[#93000a]'
+                  : 'bg-[#ffdad6]/40 hover:bg-[#ffdad6]/70 text-[#93000a] border-red-200'
               }`}
             >
-              <div className="space-y-0.5">
-                <div className="text-xs font-bold">
+              <div className="space-y-0.5 min-w-0">
+                <div className="text-xs font-bold leading-snug">
                   Lewat jadwal di dua servis sekaligus
                 </div>
                 <div
-                  className={`text-[11px] ${
-                    onlyDoubleOverdue ? 'text-red-100' : 'text-red-700'
+                  className={`text-[11px] leading-snug ${
+                    onlyDoubleOverdue ? 'text-red-100' : 'text-[#ba1a1a]'
                   }`}
                 >
                   Coolant & Oli Mesin sama-sama lewat jadwal
@@ -642,7 +799,7 @@ export function DashboardView({
                 setOnlyCurigaBocor((prev) => !prev);
                 setOnlyDoubleOverdue(false);
               }}
-              className={`w-full min-h-[52px] flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg border text-left transition-colors ${
+              className={`w-full flex-1 min-h-[76px] flex items-center justify-between gap-3 p-3.5 rounded-lg border text-left transition-colors ${
                 onlyCurigaBocor
                   ? 'bg-amber-700 text-white border-amber-800'
                   : 'bg-amber-50/80 hover:bg-amber-100/80 text-amber-900 border-amber-300'
@@ -672,17 +829,51 @@ export function DashboardView({
         </div>
       </div>
 
+      {/* Banner Perhatian Segera Nyata (hanya tampil jika ada unit lewat jadwal di 2 servis) */}
+      {doubleOverdueUnitIds.size > 0 && (
+        <div className="rounded-xl bg-[#ffdad6]/40 border border-red-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+          <div className="flex items-start sm:items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-[#ba1a1a] text-white flex items-center justify-center shrink-0">
+              <AlertCircle className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="text-xs sm:text-sm font-bold text-[#93000a]">
+                Perhatian Segera: {doubleOverdueUnitIds.size} unit melewati
+                jadwal Coolant & Oli Mesin sekaligus
+              </div>
+              <p className="text-xs text-[#434655] mt-0.5">
+                Klik tombol di kanan untuk menyaring daftar prioritas khusus
+                unit yang membutuhkan penanganan bengkel segera.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleDoubleOverdueClick}
+            className={`min-h-[40px] px-4 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              onlyDoubleOverdue
+                ? 'bg-white text-[#93000a] border border-red-300 hover:bg-red-50'
+                : 'bg-[#ba1a1a] text-white hover:bg-red-800'
+            }`}
+          >
+            {onlyDoubleOverdue
+              ? 'Tampilkan Semua Unit'
+              : 'Saring Unit Prioritas'}
+          </button>
+        </div>
+      )}
+
       {/* 3. Filter & Pencarian Cepat No Pol */}
-      <div className="bg-white border border-slate-200 rounded-xl p-3.5 sm:p-4 space-y-3">
+      <div className="bg-white rounded-xl p-4 shadow-[0_1px_4px_rgba(15,23,42,0.05)] border border-slate-200/70 space-y-3">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <div className="relative">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search className="w-4 h-4 text-[#64748b] absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={searchPol}
               onChange={(e) => setSearchPol(e.target.value)}
               placeholder="Cari No Pol atau Sopir..."
-              className="w-full min-h-[44px] pl-9 pr-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+              className="w-full min-h-[44px] pl-9 pr-3 py-2 text-sm bg-[#f2f4f6] border border-transparent rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0037b0]"
             />
           </div>
 
@@ -690,7 +881,7 @@ export function DashboardView({
             value={filterTipe}
             onChange={(e) => setFilterTipe(e.target.value)}
             aria-label="Filter Tipe Unit"
-            className="w-full min-h-[44px] px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+            className="w-full min-h-[44px] px-3 py-2 text-sm bg-[#f2f4f6] border border-transparent rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0037b0]"
           >
             <option value="SEMUA">Semua Tipe Unit</option>
             {availableTypes.map((t) => (
@@ -706,7 +897,7 @@ export function DashboardView({
               setFilterStatus(e.target.value as 'SEMUA' | ServiceStatusCode)
             }
             aria-label="Filter Status Servis"
-            className="w-full min-h-[44px] px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+            className="w-full min-h-[44px] px-3 py-2 text-sm bg-[#f2f4f6] border border-transparent rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0037b0]"
           >
             <option value="SEMUA">Semua Status</option>
             <option value="Lewat Jadwal">Lewat Jadwal</option>
@@ -722,7 +913,7 @@ export function DashboardView({
             value={focusedServiceId}
             onChange={(e) => setFocusedServiceId(e.target.value)}
             aria-label="Pilih Jenis Servis"
-            className="w-full min-h-[44px] px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+            className="w-full min-h-[44px] px-3 py-2 text-sm bg-[#f2f4f6] border border-transparent rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0037b0]"
           >
             <option value="SEMUA">Semua Jenis Servis</option>
             {serviceTypes.map((st) => (
@@ -733,13 +924,42 @@ export function DashboardView({
           </select>
         </div>
 
+        {/* Tab Fokus Jenis Servis */}
+        <div className="flex items-center gap-1.5 overflow-x-auto pt-1 pb-0.5">
+          <button
+            type="button"
+            onClick={() => setFocusedServiceId('SEMUA')}
+            className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              focusedServiceId === 'SEMUA'
+                ? 'bg-[#0037b0] text-white shadow-xs'
+                : 'text-[#64748b] hover:bg-[#f2f4f6] hover:text-[#0f172a]'
+            }`}
+          >
+            Semua Servis ({serviceTypes.length})
+          </button>
+          {serviceTypes.map((st) => (
+            <button
+              key={st.id}
+              type="button"
+              onClick={() => setFocusedServiceId(st.id)}
+              className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                focusedServiceId === st.id
+                  ? 'bg-[#0037b0] text-white shadow-xs'
+                  : 'text-[#64748b] hover:bg-[#f2f4f6] hover:text-[#0f172a]'
+              }`}
+            >
+              {st.nama}
+            </button>
+          ))}
+        </div>
+
         {hasActiveFilters && (
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-slate-600">
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-[#64748b]">
             <div className="flex items-center gap-1.5">
-              <Filter className="w-3.5 h-3.5 text-blue-700" />
+              <Filter className="w-3.5 h-3.5 text-[#0037b0]" />
               <span>Filter aktif:</span>
               {onlyDoubleOverdue && (
-                <strong className="text-red-700">
+                <strong className="text-[#ba1a1a]">
                   Lewat Jadwal di 2 Servis
                 </strong>
               )}
@@ -747,16 +967,16 @@ export function DashboardView({
                 <strong className="text-amber-800">Curiga Bocor</strong>
               )}
               {filterStatus !== 'SEMUA' && (
-                <strong className="text-slate-900">{filterStatus}</strong>
+                <strong className="text-[#0f172a]">{filterStatus}</strong>
               )}
               {filterTipe !== 'SEMUA' && (
-                <strong className="text-slate-900">{filterTipe}</strong>
+                <strong className="text-[#0f172a]">{filterTipe}</strong>
               )}
             </div>
             <button
               type="button"
               onClick={resetFilters}
-              className="text-blue-700 font-semibold hover:underline"
+              className="text-[#0037b0] font-semibold hover:underline"
             >
               Reset Filter
             </button>
@@ -809,14 +1029,14 @@ export function DashboardView({
             <section
               key={st.id}
               id={`priority-section-${st.id}`}
-              className="bg-white border border-slate-200 rounded-xl overflow-hidden"
+              className="bg-white rounded-xl shadow-[0_1px_4px_rgba(15,23,42,0.05)] border border-slate-200/70 overflow-hidden"
             >
-              <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2">
+              <div className="px-4 sm:px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h2 className="text-base sm:text-lg font-bold text-slate-900">
+                  <h2 className="font-display text-base sm:text-lg font-bold text-[#0f172a]">
                     Daftar Prioritas — {st.nama}
                   </h2>
-                  <p className="text-xs text-slate-500">
+                  <p className="text-xs text-[#64748b] mt-0.5">
                     {primaryRows.length} unit ditampilkan
                     {isCoolant && airBiasaRows.length > 0
                       ? ` · ${airBiasaRows.length} unit Air Biasa dipisahkan di bawah`
@@ -827,7 +1047,7 @@ export function DashboardView({
                   <button
                     type="button"
                     onClick={() => onOpenCatatServis(undefined, st.id)}
-                    className="min-h-[38px] px-3 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100"
+                    className="min-h-[38px] px-3.5 py-1.5 text-xs font-semibold text-white bg-[#0037b0] rounded-lg hover:bg-[#1d4ed8] transition-colors shadow-xs"
                   >
                     + Catat {st.nama}
                   </button>
@@ -835,7 +1055,7 @@ export function DashboardView({
               </div>
 
               {primaryRows.length === 0 ? (
-                <div className="p-6 text-center text-sm text-slate-500">
+                <div className="p-6 text-center text-sm text-[#64748b]">
                   Tidak ada unit yang cocok dengan filter saat ini pada daftar{' '}
                   {st.nama}.
                 </div>
@@ -844,24 +1064,24 @@ export function DashboardView({
                   {/* Tampilan Tabel Desktop */}
                   <div className="hidden md:block overflow-x-auto">
                     <table className="w-full text-left border-collapse text-sm">
-                      <thead className="bg-slate-50 border-b border-slate-200 text-xs text-slate-600">
+                      <thead className="bg-[#f2f4f6] text-[11px] font-semibold uppercase tracking-wider text-[#64748b]">
                         <tr>
-                          <th className="py-2.5 px-4 font-semibold">
+                          <th className="py-3 px-4 font-semibold">
                             No Pol / Unit
                           </th>
-                          <th className="py-2.5 px-3 font-semibold">Status</th>
-                          <th className="py-2.5 px-3 font-semibold text-right">
+                          <th className="py-3 px-3 font-semibold">Status</th>
+                          <th className="py-3 px-3 font-semibold text-right">
                             % Terpakai
                           </th>
-                          <th className="py-2.5 px-3 font-semibold">Pemicu</th>
-                          <th className="py-2.5 px-3 font-semibold text-right">
+                          <th className="py-3 px-3 font-semibold">Pemicu</th>
+                          <th className="py-3 px-3 font-semibold text-right">
                             KM Saat Ini
                           </th>
-                          <th className="py-2.5 px-3 font-semibold">
+                          <th className="py-3 px-3 font-semibold">
                             Ganti Terakhir
                           </th>
                           {canInput && (
-                            <th className="py-2.5 px-4 font-semibold text-right">
+                            <th className="py-3 px-4 font-semibold text-right">
                               Aksi
                             </th>
                           )}
@@ -873,14 +1093,14 @@ export function DashboardView({
                           return (
                             <tr
                               key={ev.unit.id}
-                              className="hover:bg-slate-50/90 transition-colors"
+                              className="hover:bg-[#f2f4f6]/60 transition-colors"
                             >
-                              <td className="py-3 px-4">
+                              <td className="py-3.5 px-4">
                                 <div className="flex flex-wrap items-center gap-2">
                                   <button
                                     type="button"
                                     onClick={() => onSelectUnit(ev.unit.id)}
-                                    className="font-mono-tabular font-bold text-slate-900 hover:text-blue-700 hover:underline text-left"
+                                    className="font-mono-tabular font-bold text-[#0f172a] hover:text-[#0037b0] hover:underline text-left"
                                   >
                                     {ev.unit.noPol}
                                   </button>
@@ -936,47 +1156,195 @@ export function DashboardView({
                                   : 'Nonaktif'}
                               </td>
                               <td className="py-3 px-3 text-xs text-slate-600">
-                                {ev.status === 'Air Biasa' ? (
-                                  ev.bilasRadiator?.tanggalTerakhir ? (
-                                    <div>
+                                {(() => {
+                                  const recentOther =
+                                    latestNonGantiByUnitAndService.get(
+                                      `${ev.unit.id}|${st.id}`
+                                    );
+                                  const showRecentOther =
+                                    recentOther &&
+                                    (!ev.lastGantiLog ||
+                                      recentOther.tanggal >=
+                                        ev.lastGantiLog.tanggal);
+
+                                  if (ev.status === 'Air Biasa') {
+                                    return ev.bilasRadiator?.tanggalTerakhir ? (
                                       <div>
-                                        Bilas:{' '}
-                                        {formatTanggalId(
-                                          ev.bilasRadiator.tanggalTerakhir
+                                        <div>
+                                          Bilas:{' '}
+                                          {formatTanggalId(
+                                            ev.bilasRadiator.tanggalTerakhir
+                                          )}
+                                        </div>
+                                        <div className="text-slate-500">
+                                          Status bilas:{' '}
+                                          {ev.bilasRadiator.status}
+                                        </div>
+                                        {recentOther &&
+                                          recentOther.jenisKegiatan ===
+                                            'Tambah' && (
+                                            <div className="text-[11px] text-blue-700 mt-0.5">
+                                              Tambah:{' '}
+                                              {formatTanggalId(
+                                                recentOther.tanggal
+                                              )}
+                                              {recentOther.jumlahLiter !==
+                                                null &&
+                                              recentOther.jumlahLiter !==
+                                                undefined
+                                                ? ` (${recentOther.jumlahLiter} L)`
+                                                : ''}
+                                            </div>
+                                          )}
+                                      </div>
+                                    ) : (
+                                      <div>
+                                        <span className="text-slate-400">
+                                          Jadwal bilas opsional belum diisi
+                                        </span>
+                                        {recentOther && (
+                                          <div className="text-[11px] text-blue-700 mt-0.5">
+                                            {recentOther.jenisKegiatan}:{' '}
+                                            {formatTanggalId(
+                                              recentOther.tanggal
+                                            )}
+                                            {recentOther.jumlahLiter !== null &&
+                                            recentOther.jumlahLiter !==
+                                              undefined
+                                              ? ` (${recentOther.jumlahLiter} L)`
+                                              : ''}
+                                          </div>
                                         )}
                                       </div>
-                                      <div className="text-slate-500">
-                                        Status bilas: {ev.bilasRadiator.status}
-                                      </div>
+                                    );
+                                  }
+
+                                  const isOliSvc = isOliMesinService(st);
+                                  const fh = isOliSvc
+                                    ? filterHistoryByUnitId.get(ev.unit.id)
+                                    : undefined;
+                                  const solarSlots = isOliSvc
+                                    ? getUnitFilterSolarList(ev.unit)
+                                    : [];
+                                  const hasAnySolar =
+                                    fh &&
+                                    solarSlots.some(
+                                      (p) => Boolean(fh.filterSolarLastByPos[p])
+                                    );
+                                  const hideDuplicateCek =
+                                    Boolean(ev.lastCekFilterLog) &&
+                                    recentOther?.id === ev.lastCekFilterLog?.id;
+
+                                  return (
+                                    <div>
+                                      {ev.lastGantiLog ? (
+                                        <>
+                                          <div className="font-medium text-slate-800">
+                                            {formatTanggalId(
+                                              ev.lastGantiLog.tanggal
+                                            )}
+                                          </div>
+                                          <div className="font-mono-tabular text-slate-500">
+                                            {formatKm(
+                                              ev.lastGantiLog.kmSaatServis
+                                            )}
+                                          </div>
+                                        </>
+                                      ) : (
+                                        <span className="text-slate-400">
+                                          Belum tercatat
+                                        </span>
+                                      )}
+                                      {ev.lastCekFilterLog &&
+                                        ev.kondisiFilterUdara && (
+                                          <div
+                                            className={`text-[11px] mt-0.5 font-medium ${
+                                              ev.kondisiFilterUdara ===
+                                              'Harus Ganti'
+                                                ? 'text-red-700 font-semibold'
+                                                : ev.kondisiFilterUdara ===
+                                                    'Mulai Kotor'
+                                                  ? 'text-amber-800'
+                                                  : 'text-emerald-700'
+                                            }`}
+                                          >
+                                            Cek:{' '}
+                                            {formatTanggalId(
+                                              ev.lastCekFilterLog.tanggal
+                                            )}{' '}
+                                            — {ev.kondisiFilterUdara}
+                                          </div>
+                                        )}
+                                      {fh && (
+                                        <div className="text-[11px] text-slate-600 mt-1 space-y-0.5">
+                                          <div>
+                                            F. Oli:{' '}
+                                            {fh.lastFilterOliLog
+                                              ? formatTanggalId(
+                                                  fh.lastFilterOliLog.tanggal
+                                                )
+                                              : 'Belum'}
+                                            {fh.isFilterOliDueOnNextChange && (
+                                              <span className="ml-1 font-semibold text-amber-800">
+                                                · Giliran F. Oli
+                                              </span>
+                                            )}
+                                          </div>
+                                          <div className="text-slate-500">
+                                            F. Solar:{' '}
+                                            {hasAnySolar
+                                              ? solarSlots
+                                                  .map((pos) => {
+                                                    const logPos =
+                                                      fh.filterSolarLastByPos[
+                                                        pos
+                                                      ];
+                                                    const shortName =
+                                                      pos === 'Atas'
+                                                        ? 'Atas'
+                                                        : pos === 'Bawah 1'
+                                                          ? 'Bw1'
+                                                          : 'Bw2';
+                                                    return `${shortName}: ${
+                                                      logPos
+                                                        ? formatTanggalId(
+                                                            logPos.tanggal
+                                                          )
+                                                        : '-'
+                                                    }`;
+                                                  })
+                                                  .join(' · ')
+                                              : 'Belum'}
+                                          </div>
+                                        </div>
+                                      )}
+                                      {showRecentOther &&
+                                        recentOther &&
+                                        !hideDuplicateCek && (
+                                          <div className="text-[11px] text-blue-700 mt-0.5">
+                                            {recentOther.jenisKegiatan}:{' '}
+                                            {formatTanggalId(
+                                              recentOther.tanggal
+                                            )}
+                                            {recentOther.jumlahLiter !== null &&
+                                            recentOther.jumlahLiter !==
+                                              undefined
+                                              ? ` (${recentOther.jumlahLiter} L)`
+                                              : ''}
+                                          </div>
+                                        )}
                                     </div>
-                                  ) : (
-                                    <span className="text-slate-400">
-                                      Jadwal bilas opsional belum diisi
-                                    </span>
-                                  )
-                                ) : ev.lastGantiLog ? (
-                                  <div>
-                                    <div className="font-medium text-slate-800">
-                                      {formatTanggalId(ev.lastGantiLog.tanggal)}
-                                    </div>
-                                    <div className="font-mono-tabular text-slate-500">
-                                      {formatKm(ev.lastGantiLog.kmSaatServis)}
-                                    </div>
-                                  </div>
-                                ) : (
-                                  <span className="text-slate-400">
-                                    Belum tercatat
-                                  </span>
-                                )}
+                                  );
+                                })()}
                               </td>
                               {canInput && (
-                                <td className="py-3 px-4 text-right">
+                                <td className="py-3.5 px-4 text-right">
                                   <button
                                     type="button"
                                     onClick={() =>
                                       onOpenCatatServis(ev.unit.id, st.id)
                                     }
-                                    className="min-h-[36px] px-3 py-1.5 text-xs font-semibold text-slate-800 bg-white border border-slate-300 rounded-lg hover:bg-slate-100"
+                                    className="min-h-[36px] px-3.5 py-1.5 text-xs font-semibold text-[#0f172a] bg-[#f2f4f6] rounded-lg hover:bg-[#0037b0] hover:text-white transition-colors"
                                   >
                                     Catat
                                   </button>
@@ -1029,10 +1397,10 @@ export function DashboardView({
                             </div>
                           )}
 
-                          <div className="grid grid-cols-3 gap-2 text-xs bg-slate-50 rounded-lg p-2.5 border border-slate-100">
+                          <div className="grid grid-cols-3 gap-2 text-xs bg-[#f2f4f6] rounded-lg p-2.5">
                             <div>
-                              <div className="text-slate-500">Terpakai</div>
-                              <div className="font-mono-tabular font-bold text-slate-900">
+                              <div className="text-[#64748b]">Terpakai</div>
+                              <div className="font-mono-tabular font-bold text-[#0f172a]">
                                 {ev.pctTerpakai !== null
                                   ? `${ev.pctTerpakai.toFixed(0)}%`
                                   : '-'}
@@ -1040,20 +1408,70 @@ export function DashboardView({
                               </div>
                             </div>
                             <div>
-                              <div className="text-slate-500">KM Kini</div>
-                              <div className="font-mono-tabular font-medium text-slate-800">
+                              <div className="text-[#64748b]">KM Kini</div>
+                              <div className="font-mono-tabular font-medium text-[#0f172a]">
                                 {ev.unit.odometerBerfungsi
                                   ? formatKm(ev.kmSaatIni)
                                   : 'Nonaktif'}
                               </div>
                             </div>
                             <div>
-                              <div className="text-slate-500">Ganti Akhir</div>
-                              <div className="font-medium text-slate-800 truncate">
+                              <div className="text-[#64748b]">Ganti Akhir</div>
+                              <div className="font-medium text-[#0f172a] truncate">
                                 {ev.lastGantiLog
                                   ? formatTanggalId(ev.lastGantiLog.tanggal)
                                   : '-'}
                               </div>
+                              {(() => {
+                                const recentOther =
+                                  latestNonGantiByUnitAndService.get(
+                                    `${ev.unit.id}|${st.id}`
+                                  );
+                                const isOliSvc = isOliMesinService(st);
+                                const fh = isOliSvc
+                                  ? filterHistoryByUnitId.get(ev.unit.id)
+                                  : undefined;
+                                const showOther =
+                                  recentOther &&
+                                  (!ev.lastGantiLog ||
+                                    recentOther.tanggal >=
+                                      ev.lastGantiLog.tanggal) &&
+                                  !(
+                                    ev.lastCekFilterLog &&
+                                    recentOther.id === ev.lastCekFilterLog.id
+                                  );
+                                return (
+                                  <>
+                                    {ev.lastCekFilterLog &&
+                                      ev.kondisiFilterUdara && (
+                                        <div
+                                          className={`text-[11px] truncate font-medium ${
+                                            ev.kondisiFilterUdara ===
+                                            'Harus Ganti'
+                                              ? 'text-red-700 font-semibold'
+                                              : ev.kondisiFilterUdara ===
+                                                  'Mulai Kotor'
+                                                ? 'text-amber-800'
+                                                : 'text-emerald-700'
+                                          }`}
+                                        >
+                                          Cek: {ev.kondisiFilterUdara}
+                                        </div>
+                                      )}
+                                    {fh && fh.isFilterOliDueOnNextChange && (
+                                      <div className="text-[11px] font-semibold text-amber-800 truncate">
+                                        Giliran F. Oli
+                                      </div>
+                                    )}
+                                    {showOther && recentOther && (
+                                      <div className="text-[11px] text-[#0037b0] truncate">
+                                        {recentOther.jenisKegiatan}:{' '}
+                                        {formatTanggalId(recentOther.tanggal)}
+                                      </div>
+                                    )}
+                                  </>
+                                );
+                              })()}
                             </div>
                           </div>
 
@@ -1061,7 +1479,7 @@ export function DashboardView({
                             <button
                               type="button"
                               onClick={() => onSelectUnit(ev.unit.id)}
-                              className="min-h-[40px] px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg"
+                              className="min-h-[44px] px-3.5 py-2 text-xs font-semibold text-[#0f172a] bg-[#f2f4f6] rounded-lg hover:bg-[#e6e8ea]"
                             >
                               Detail Unit
                             </button>
@@ -1071,7 +1489,7 @@ export function DashboardView({
                                 onClick={() =>
                                   onOpenCatatServis(ev.unit.id, st.id)
                                 }
-                                className="min-h-[40px] px-3.5 py-1.5 text-xs font-semibold text-white bg-blue-700 rounded-lg"
+                                className="min-h-[44px] px-4 py-2 text-xs font-semibold text-white bg-[#0037b0] rounded-lg hover:bg-[#1d4ed8]"
                               >
                                 Catat Servis
                               </button>

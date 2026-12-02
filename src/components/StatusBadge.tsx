@@ -77,8 +77,8 @@ export function StatusBadge({
   const meta = STATUS_META[status];
   return (
     <span
-      className={`inline-flex items-center font-semibold rounded-md whitespace-nowrap shrink-0 ${
-        compact ? 'px-2 py-0.5 text-xs' : 'px-2.5 py-1 text-xs'
+      className={`inline-flex items-center font-semibold rounded-full whitespace-nowrap shrink-0 ${
+        compact ? 'px-2.5 py-0.5 text-[11px]' : 'px-2.5 py-1 text-xs'
       } ${meta.boxClass}`}
     >
       {meta.label}

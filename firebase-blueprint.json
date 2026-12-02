@@ -120,6 +120,15 @@
           "maxLength": 20,
           "description": "Tanggal pembacaan KM terbaru (YYYY-MM-DD)."
         },
+        "filterSolarList": {
+          "type": "array",
+          "description": "Daftar posisi filter solar yang terpasang pada unit (Atas, Bawah 1, Bawah 2)."
+        },
+        "filterOliIntervalOli": {
+          "type": "integer",
+          "enum": [1, 2],
+          "description": "Interval pergantian filter oli terhadap pergantian oli mesin (1x atau 2x ganti oli)."
+        },
         "isDeleted": {
           "type": "boolean",
           "description": "Penanda soft delete."
@@ -239,7 +248,7 @@
         },
         "jenisKegiatan": {
           "type": "string",
-          "enum": ["Ganti", "Tambah", "Bilas"]
+          "enum": ["Ganti", "Tambah", "Bilas", "Cek/Bersihkan"]
         },
         "itemDitambahkan": {
           "type": "string",
@@ -247,6 +256,19 @@
         },
         "jumlahLiter": {
           "type": "number"
+        },
+        "filterOliDiganti": {
+          "type": "boolean",
+          "description": "Apakah filter oli ikut diganti saat servis oli mesin."
+        },
+        "filterSolarDiganti": {
+          "type": "array",
+          "description": "Daftar posisi filter solar yang ikut diganti saat servis oli mesin."
+        },
+        "kondisiTemuan": {
+          "type": "string",
+          "enum": ["Baik", "Mulai Kotor", "Harus Ganti"],
+          "description": "Kondisi temuan saat pemeriksaan/pembersihan komponen (misal Filter Udara)."
         },
         "catatan": {
           "type": "string",

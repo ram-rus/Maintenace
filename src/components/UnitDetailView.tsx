@@ -1,13 +1,23 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
+  Check,
+  Copy,
+  DoorOpen,
   Droplets,
   Edit3,
+  ExternalLink,
   Gauge,
+  MapPin,
   Plus,
+  Power,
+  Radio,
+  RefreshCw,
+  Satellite,
   Settings2,
   Trash2,
+  WifiOff,
 } from 'lucide-react';
 import { useFleet } from '../context/FleetContext';
 import { getFriendlyFirestoreErrorMessage } from '../firebase';
@@ -18,10 +28,21 @@ import {
   evaluateUnitService,
   formatKm,
   formatTanggalId,
+  getFilterComponentHistory,
   getLatestOdometerForUnit,
+  getUnitFilterSolarList,
   isCoolantService,
   todayIso,
 } from '../utils/statusEngine';
+import {
+  buildSafeMapUrl,
+  buildSafeOsmEmbedUrl,
+  buildVehicleLocationShareText,
+  evaluateMcEasyConnectivity,
+  formatDurationId,
+  formatMcEasyTimestamp,
+  translateMcEasyStatus,
+} from '../utils/mcEasyTelemetry';
 import { ConfirmDialog } from './ConfirmDialog';
 import { OdometerChart } from './OdometerChart';
 import { StatusBadge } from './StatusBadge';
@@ -45,6 +66,13 @@ export function UnitDetailView({
     serviceLogs,
     odometerLogs,
     settings,
+    mcEasyConfigured,
+    mcEasyVehicles,
+    gpsSyncing,
+    lastGpsError,
+    syncGpsOdometerNow,
+    fetchMcEasyVehicleTelemetry,
+    gpsIdVehicles,
     userRole,
     user,
     updateUnit,
@@ -78,6 +106,111 @@ export function UnitDetailView({
 
   const [confirmDeleteUnit, setConfirmDeleteUnit] = useState(false);
   const [deleteLogId, setDeleteLogId] = useState<string | null>(null);
+  const [refreshingMcEasy, setRefreshingMcEasy] = useState(false);
+  const [mcEasyUnitNotice, setMcEasyUnitNotice] = useState<string | null>(null);
+  const [inAppLiveActive, setInAppLiveActive] = useState(false);
+  const [inAppLiveLastTick, setInAppLiveLastTick] = useState<string | null>(
+    null
+  );
+  const [shareInfoCopied, setShareInfoCopied] = useState(false);
+  const mcEasyAutoFetchedUnitRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    setMcEasyUnitNotice(null);
+    setInAppLiveActive(false);
+    setInAppLiveLastTick(null);
+    setShareInfoCopied(false);
+  }, [unitId]);
+
+  const unitCompactPol = (unit?.noPol || '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, '');
+  const matchedMcEasyEarly = useMemo(() => {
+    if (!unitCompactPol) return null;
+    return (
+      mcEasyVehicles.find((gv) => {
+        const p1 = (gv.noPol || '').toUpperCase().replace(/[^A-Z0-9]+/g, '');
+        const p2 = (gv.noPolRaw || '').toUpperCase().replace(/[^A-Z0-9]+/g, '');
+        const p3 = (gv.vehicleName || '').toUpperCase().replace(/[^A-Z0-9]+/g, '');
+        return (
+          p1 === unitCompactPol ||
+          p2 === unitCompactPol ||
+          (unitCompactPol.length >= 4 && p3.includes(unitCompactPol))
+        );
+      }) || null
+    );
+  }, [mcEasyVehicles, unitCompactPol]);
+
+  useEffect(() => {
+    if (!unit || !user || mcEasyConfigured === false) return;
+    if (!matchedMcEasyEarly) return;
+    if (mcEasyAutoFetchedUnitRef.current === unit.id) return;
+
+    const needsDetail =
+      matchedMcEasyEarly.latitude === null ||
+      matchedMcEasyEarly.longitude === null ||
+      !matchedMcEasyEarly.imei ||
+      matchedMcEasyEarly.acc === null;
+
+    if (!needsDetail) {
+      mcEasyAutoFetchedUnitRef.current = unit.id;
+      return;
+    }
+
+    mcEasyAutoFetchedUnitRef.current = unit.id;
+    let cancelled = false;
+    setRefreshingMcEasy(true);
+    fetchMcEasyVehicleTelemetry(unit.noPol, matchedMcEasyEarly.externalId)
+      .catch(() => null)
+      .finally(() => {
+        if (!cancelled) setRefreshingMcEasy(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    fetchMcEasyVehicleTelemetry,
+    matchedMcEasyEarly,
+    mcEasyConfigured,
+    unit,
+    user,
+  ]);
+
+  useEffect(() => {
+    if (!inAppLiveActive || !unit || !user || mcEasyConfigured === false) {
+      return;
+    }
+    let cancelled = false;
+    const poll = () => {
+      if (cancelled) return;
+      fetchMcEasyVehicleTelemetry(unit.noPol, matchedMcEasyEarly?.externalId)
+        .then(() => {
+          if (!cancelled) {
+            setInAppLiveLastTick(
+              new Date().toLocaleTimeString('id-ID', {
+                timeZone: 'Asia/Jakarta',
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+              })
+            );
+          }
+        })
+        .catch(() => null);
+    };
+    const timer = window.setInterval(poll, 15000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [
+    fetchMcEasyVehicleTelemetry,
+    inAppLiveActive,
+    matchedMcEasyEarly?.externalId,
+    mcEasyConfigured,
+    unit,
+    user,
+  ]);
 
   const today = todayIso();
 
@@ -124,6 +257,70 @@ export function UnitDetailView({
   const evaluations = serviceTypes.map((st) =>
     evaluateUnitService(unit, st, serviceLogs, odometerLogs, settings, today)
   );
+  const unitSolarFilters = getUnitFilterSolarList(unit);
+  const filterHistory = getFilterComponentHistory(unit, serviceLogs);
+  const matchedGpsId = useMemo(() => {
+    const compactUnitPol = unit.noPol.toUpperCase().replace(/[^A-Z0-9]+/g, '');
+    return (
+      gpsIdVehicles.find((gv) => {
+        const p1 = (gv.plate || '').toUpperCase().replace(/[^A-Z0-9]+/g, '');
+        const p2 = (gv.noPol || '').toUpperCase().replace(/[^A-Z0-9]+/g, '');
+        const p3 = (gv.device_name || '')
+          .toUpperCase()
+          .replace(/[^A-Z0-9]+/g, '');
+        return (
+          p1 === compactUnitPol ||
+          p2 === compactUnitPol ||
+          p3.includes(compactUnitPol)
+        );
+      }) || null
+    );
+  }, [gpsIdVehicles, unit.noPol]);
+
+  const compactUnitPol = unit.noPol.toUpperCase().replace(/[^A-Z0-9]+/g, '');
+  const matchedMcEasy =
+    mcEasyVehicles.find((gv) => {
+      const p1 = (gv.noPol || '').toUpperCase().replace(/[^A-Z0-9]+/g, '');
+      const p2 = (gv.noPolRaw || '').toUpperCase().replace(/[^A-Z0-9]+/g, '');
+      const p3 = (gv.vehicleName || '').toUpperCase().replace(/[^A-Z0-9]+/g, '');
+      return (
+        p1 === compactUnitPol ||
+        p2 === compactUnitPol ||
+        (compactUnitPol.length >= 4 && p3.includes(compactUnitPol))
+      );
+    }) || null;
+
+  const mcEasyMapUrl = matchedMcEasy
+    ? buildSafeMapUrl(matchedMcEasy.latitude, matchedMcEasy.longitude)
+    : null;
+  const mcEasyOsmEmbedUrl = matchedMcEasy
+    ? buildSafeOsmEmbedUrl(matchedMcEasy.latitude, matchedMcEasy.longitude)
+    : null;
+  const mcEasyStatusInfo = matchedMcEasy
+    ? translateMcEasyStatus(
+        matchedMcEasy.status,
+        matchedMcEasy.acc,
+        matchedMcEasy.isOffline
+      )
+    : null;
+  const mcEasyConnInfo = matchedMcEasy
+    ? evaluateMcEasyConnectivity(matchedMcEasy)
+    : null;
+
+  const handleCopyVehicleLocationSummary = async () => {
+    if (!matchedMcEasy) return;
+    try {
+      await navigator.clipboard.writeText(
+        buildVehicleLocationShareText(matchedMcEasy)
+      );
+      setShareInfoCopied(true);
+      setTimeout(() => setShareInfoCopied(false), 2500);
+    } catch {
+      setMcEasyUnitNotice(
+        'Gagal menyalin info lokasi ke clipboard. Gunakan tombol Buka Lokasi di Peta.'
+      );
+    }
+  };
 
   const bilasStatus =
     unit.jenisCairan === 'Air Biasa'
@@ -190,7 +387,7 @@ export function UnitDetailView({
         unitId: unit.id,
         serviceTypeId: coolantSvc.id,
         tanggal: todayIso(),
-        kmSaatServis: null,
+        kmSaatServis: latestOdo.km ?? null,
         jenisKegiatan: 'Bilas',
         catatan: 'Bilas radiator',
         dicatatOleh: user?.email || undefined,
@@ -415,6 +612,572 @@ export function UnitDetailView({
             )}
           </div>
         )}
+
+        {matchedGpsId && (
+          <div className="p-4 rounded-lg bg-slate-50 border border-slate-200 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-bold text-slate-900">
+                <Satellite className="w-4 h-4 text-blue-700" />
+                <span>
+                  Telemetri GPS.id ({matchedGpsId.device_name || matchedGpsId.plate})
+                </span>
+              </div>
+              <span className="text-[11px] font-mono-tabular text-slate-500">
+                IMEI: {matchedGpsId.imei || '-'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
+              <div className="bg-white border border-slate-200 rounded-md p-2">
+                <div className="text-slate-500 text-[11px]">ACC Mesin</div>
+                <div className="font-semibold text-slate-900 inline-flex items-center gap-1 mt-0.5">
+                  <Power className="w-3.5 h-3.5 text-slate-500" />
+                  {matchedGpsId.acc === true
+                    ? 'Nyala'
+                    : matchedGpsId.acc === false
+                      ? 'Mati'
+                      : '-'}
+                </div>
+              </div>
+              <div className="bg-white border border-slate-200 rounded-md p-2">
+                <div className="text-slate-500 text-[11px]">Pintu (Door)</div>
+                <div className="font-semibold text-slate-900 inline-flex items-center gap-1 mt-0.5">
+                  <DoorOpen className="w-3.5 h-3.5 text-slate-500" />
+                  {matchedGpsId.door === true
+                    ? 'Terbuka'
+                    : matchedGpsId.door === false
+                      ? 'Tertutup'
+                      : '-'}
+                </div>
+              </div>
+              <div className="bg-white border border-slate-200 rounded-md p-2">
+                <div className="text-slate-500 text-[11px]">Kecepatan</div>
+                <div className="font-mono-tabular font-semibold text-slate-900 mt-0.5">
+                  {matchedGpsId.speed !== null
+                    ? `${matchedGpsId.speed} km/j`
+                    : '-'}
+                </div>
+              </div>
+              <div className="bg-white border border-slate-200 rounded-md p-2">
+                <div className="text-slate-500 text-[11px]">Mileage GPS.id</div>
+                <div className="font-mono-tabular font-bold text-slate-900 mt-0.5">
+                  {matchedGpsId.mileage !== null
+                    ? `${matchedGpsId.mileage.toLocaleString('id-ID')} km`
+                    : '-'}
+                </div>
+              </div>
+              <div className="bg-white border border-slate-200 rounded-md p-2">
+                <div className="text-slate-500 text-[11px]">Last Update</div>
+                <div className="font-mono-tabular text-slate-800 mt-0.5 truncate">
+                  {matchedGpsId.last_update || '-'}
+                </div>
+              </div>
+            </div>
+
+            {matchedGpsId.latitude !== null &&
+              matchedGpsId.longitude !== null && (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 pt-0.5">
+                  <span className="font-mono-tabular">
+                    Koordinat: {matchedGpsId.latitude.toFixed(5)},{' '}
+                    {matchedGpsId.longitude.toFixed(5)}
+                  </span>
+                  <a
+                    href={`https://maps.google.com/?q=${encodeURIComponent(
+                      `${matchedGpsId.latitude},${matchedGpsId.longitude}`
+                    )}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 font-semibold text-blue-700 hover:underline"
+                  >
+                    <MapPin className="w-3.5 h-3.5" />
+                    Buka Lokasi di Peta
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                </div>
+              )}
+          </div>
+        )}
+
+        {(matchedMcEasy ||
+          (lastGpsError && !matchedGpsId && mcEasyVehicles.length === 0)) && (
+          <div className="p-4 rounded-lg bg-emerald-50/40 border border-emerald-200 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-slate-900">
+                <Satellite className="w-4 h-4 text-emerald-700" />
+                <span>
+                  Telemetri McEasy
+                  {matchedMcEasy
+                    ? ` (${matchedMcEasy.vehicleName || matchedMcEasy.noPol})`
+                    : ''}
+                </span>
+                {matchedMcEasy && mcEasyConnInfo && (
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold border ${mcEasyConnInfo.badgeClass}`}
+                  >
+                    {mcEasyConnInfo.state === 'offline' ? (
+                      <WifiOff className="w-3 h-3" />
+                    ) : (
+                      <Radio className="w-3 h-3" />
+                    )}
+                    {mcEasyConnInfo.badgeLabel}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-3">
+                {matchedMcEasy && (
+                  <span className="text-[11px] font-mono-tabular text-slate-600">
+                    IMEI: {matchedMcEasy.imei || '-'}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  disabled={gpsSyncing || refreshingMcEasy}
+                  onClick={async () => {
+                    setMcEasyUnitNotice(null);
+                    setRefreshingMcEasy(true);
+                    try {
+                      if (!matchedMcEasy) {
+                        await syncGpsOdometerNow({
+                          autoSaveHigher: false,
+                          silent: false,
+                        }).catch(() => {});
+                      }
+                      const fresh = await fetchMcEasyVehicleTelemetry(
+                        unit.noPol,
+                        matchedMcEasy?.externalId
+                      );
+                      if (!fresh) {
+                        setMcEasyUnitNotice(
+                          'Detail live status/koordinat untuk unit ini tidak dikembalikan oleh API McEasy.'
+                        );
+                      } else if (
+                        fresh.latitude === null ||
+                        fresh.longitude === null
+                      ) {
+                        setMcEasyUnitNotice(
+                          'Unit ditemukan, namun koordinat GPS belum tersedia dari API McEasy.'
+                        );
+                      }
+                    } finally {
+                      setRefreshingMcEasy(false);
+                    }
+                  }}
+                  title="Perbarui telemetri McEasy"
+                  className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 bg-white border border-emerald-200 rounded-md hover:bg-emerald-50 disabled:opacity-50"
+                >
+                  <RefreshCw
+                    className={`w-3 h-3 ${
+                      gpsSyncing || refreshingMcEasy ? 'animate-spin' : ''
+                    }`}
+                  />
+                  {refreshingMcEasy ? 'Memuat...' : 'Refresh'}
+                </button>
+              </div>
+            </div>
+
+            {lastGpsError && !matchedMcEasy && (
+              <div className="p-2.5 rounded-md bg-red-50 border border-red-200 text-xs text-red-700">
+                Belum terkoneksi ke McEasy: {lastGpsError}
+              </div>
+            )}
+
+            {mcEasyUnitNotice && (
+              <div className="p-2 rounded-md bg-amber-50 border border-amber-200 text-[11px] text-amber-800">
+                {mcEasyUnitNotice}
+              </div>
+            )}
+
+            {matchedMcEasy && mcEasyStatusInfo && mcEasyConnInfo && (
+              <>
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-xs">
+                  <div className="bg-white border border-slate-200 rounded-md p-2">
+                    <div className="text-slate-500 text-[11px]">
+                      Kondisi Mesin
+                    </div>
+                    <div className="font-semibold text-slate-900 inline-flex items-center gap-1 mt-0.5">
+                      <Power
+                        className={`w-3.5 h-3.5 ${
+                          matchedMcEasy.acc === true
+                            ? 'text-emerald-600'
+                            : 'text-slate-500'
+                        }`}
+                      />
+                      {matchedMcEasy.acc === true
+                        ? 'Nyala'
+                        : matchedMcEasy.acc === false
+                          ? 'Mati'
+                          : '-'}
+                    </div>
+                  </div>
+
+                  <div className="bg-white border border-slate-200 rounded-md p-2">
+                    <div className="text-slate-500 text-[11px]">
+                      Status Kendaraan
+                    </div>
+                    <div className="font-semibold text-slate-900 mt-0.5 truncate">
+                      {mcEasyStatusInfo.fullLabel}
+                    </div>
+                    {matchedMcEasy.driverName && (
+                      <div
+                        className="text-[11px] text-slate-500 truncate"
+                        title={`Sopir: ${matchedMcEasy.driverName}`}
+                      >
+                        Sopir: {matchedMcEasy.driverName}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="bg-white border border-slate-200 rounded-md p-2">
+                    <div className="text-slate-500 text-[11px]">
+                      Offline / Sinyal GPS
+                    </div>
+                    <div
+                      className={`font-semibold mt-0.5 truncate ${
+                        mcEasyConnInfo.state === 'offline'
+                          ? 'text-red-700'
+                          : mcEasyConnInfo.state === 'stale'
+                            ? 'text-amber-800'
+                            : 'text-emerald-800'
+                      }`}
+                    >
+                      {mcEasyConnInfo.badgeLabel}
+                    </div>
+                    <div
+                      className="text-[11px] text-slate-500 truncate"
+                      title={`${mcEasyConnInfo.signalLabel} · ${mcEasyConnInfo.detailLabel}`}
+                    >
+                      {mcEasyConnInfo.signalLabel}
+                    </div>
+                  </div>
+
+                  <div className="bg-white border border-slate-200 rounded-md p-2">
+                    <div className="text-slate-500 text-[11px]">Kecepatan</div>
+                    <div className="font-mono-tabular font-semibold text-slate-900 mt-0.5">
+                      {matchedMcEasy.speed !== null
+                        ? `${matchedMcEasy.speed} km/j`
+                        : '-'}
+                    </div>
+                  </div>
+
+                  <div className="bg-white border border-slate-200 rounded-md p-2">
+                    <div className="text-slate-500 text-[11px]">
+                      Odometer McEasy
+                    </div>
+                    <div className="font-mono-tabular font-bold text-slate-900 mt-0.5">
+                      {matchedMcEasy.km !== null
+                        ? `${matchedMcEasy.km.toLocaleString('id-ID')} km`
+                        : '-'}
+                    </div>
+                  </div>
+
+                  <div className="bg-white border border-slate-200 rounded-md p-2">
+                    <div className="text-slate-500 text-[11px]">
+                      Last Update
+                    </div>
+                    <div
+                      className="font-mono-tabular text-slate-800 mt-0.5 truncate"
+                      title={formatMcEasyTimestamp(
+                        matchedMcEasy.lastUpdate || matchedMcEasy.tanggal
+                      )}
+                    >
+                      {formatMcEasyTimestamp(
+                        matchedMcEasy.lastUpdate || matchedMcEasy.tanggal
+                      )}
+                    </div>
+                    <div className="text-[11px] text-slate-500 truncate">
+                      {mcEasyConnInfo.detailLabel}
+                    </div>
+                  </div>
+                </div>
+
+                {(matchedMcEasy.offlineCount7d !== undefined &&
+                  matchedMcEasy.offlineCount7d !== null &&
+                  matchedMcEasy.offlineCount7d > 0) ||
+                matchedMcEasy.offlineSince ? (
+                  <div className="text-[11px] text-slate-700 bg-white border border-slate-200 rounded-md px-2.5 py-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <span className="font-semibold text-slate-800">
+                      Riwayat Sinyal (7 Hari):
+                    </span>
+                    {matchedMcEasy.offlineCount7d !== undefined &&
+                      matchedMcEasy.offlineCount7d !== null && (
+                        <span>
+                          Tercatat offline{' '}
+                          <strong>{matchedMcEasy.offlineCount7d}x</strong>
+                        </span>
+                      )}
+                    {matchedMcEasy.offlineSince && (
+                      <span>
+                        Terakhir offline:{' '}
+                        <strong>
+                          {formatMcEasyTimestamp(matchedMcEasy.offlineSince)}
+                        </strong>
+                      </span>
+                    )}
+                    {matchedMcEasy.offlineDurationSec !== undefined &&
+                      matchedMcEasy.offlineDurationSec !== null &&
+                      matchedMcEasy.offlineDurationSec > 0 && (
+                        <span>
+                          Durasi:{' '}
+                          <strong>
+                            {formatDurationId(matchedMcEasy.offlineDurationSec)}
+                          </strong>
+                        </span>
+                      )}
+                  </div>
+                ) : null}
+
+                {matchedMcEasy.address && (
+                  <div className="text-[11px] text-slate-600 bg-white border border-slate-200 rounded-md px-2.5 py-1.5">
+                    <span className="text-slate-500">Alamat terakhir:</span>{' '}
+                    <span className="font-medium text-slate-800">
+                      {matchedMcEasy.address}
+                    </span>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2.5 text-xs text-slate-600 pt-0.5">
+                  <div>
+                    {matchedMcEasy.latitude !== null &&
+                    matchedMcEasy.longitude !== null &&
+                    mcEasyMapUrl ? (
+                      <span className="font-mono-tabular text-[11px]">
+                        Koordinat: {matchedMcEasy.latitude.toFixed(5)},{' '}
+                        {matchedMcEasy.longitude.toFixed(5)}
+                      </span>
+                    ) : (
+                      <span className="text-[11px] text-slate-500">
+                        Koordinat GPS belum tersedia dari API McEasy.
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {matchedMcEasy.latitude !== null &&
+                    matchedMcEasy.longitude !== null &&
+                    mcEasyMapUrl ? (
+                      <a
+                        href={mcEasyMapUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-700 text-white font-semibold hover:bg-emerald-800"
+                      >
+                        <MapPin className="w-4 h-4" />
+                        Buka Lokasi di Peta
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={refreshingMcEasy}
+                        onClick={async () => {
+                          setMcEasyUnitNotice(null);
+                          setRefreshingMcEasy(true);
+                          try {
+                            const fresh = await fetchMcEasyVehicleTelemetry(
+                              unit.noPol,
+                              matchedMcEasy.externalId
+                            );
+                            if (
+                              !fresh ||
+                              fresh.latitude === null ||
+                              fresh.longitude === null
+                            ) {
+                              setMcEasyUnitNotice(
+                                'Koordinat lokasi tidak tersedia pada respons API McEasy untuk unit ini.'
+                              );
+                            }
+                          } finally {
+                            setRefreshingMcEasy(false);
+                          }
+                        }}
+                        className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-emerald-300 bg-white font-semibold text-emerald-800 hover:bg-emerald-50 disabled:opacity-50"
+                      >
+                        <MapPin className="w-4 h-4" />
+                        Cek Lokasi Peta
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => setInAppLiveActive((prev) => !prev)}
+                      className={`min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg font-semibold border transition-colors ${
+                        inAppLiveActive
+                          ? 'bg-emerald-100 text-emerald-900 border-emerald-400 hover:bg-emerald-200'
+                          : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-50'
+                      }`}
+                    >
+                      <Radio
+                        className={`w-4 h-4 ${
+                          inAppLiveActive
+                            ? 'text-emerald-700 animate-pulse'
+                            : 'text-slate-500'
+                        }`}
+                      />
+                      {inAppLiveActive
+                        ? 'Pantau Live Aktif (15 dtk)'
+                        : 'Pantau Live di Sini'}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleCopyVehicleLocationSummary}
+                      className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-slate-800 font-semibold hover:bg-slate-50"
+                    >
+                      {shareInfoCopied ? (
+                        <>
+                          <Check className="w-4 h-4 text-emerald-700" />
+                          Info Tersalin
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-4 h-4" />
+                          Salin Info &amp; Peta
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                {inAppLiveActive && (
+                  <div className="p-3 rounded-lg bg-white border border-emerald-300 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="inline-flex items-center gap-1.5 font-bold text-emerald-900">
+                        <Radio className="w-4 h-4 text-emerald-700 animate-pulse" />
+                        Pantau Live Langsung (Auto-Refresh tiap 15 detik)
+                      </span>
+                      <span className="text-[11px] font-mono-tabular text-slate-500">
+                        {inAppLiveLastTick
+                          ? `Cek otomatis terakhir: ${inAppLiveLastTick}`
+                          : 'Menunggu refresh otomatis berikutnya...'}
+                      </span>
+                    </div>
+
+                    {mcEasyOsmEmbedUrl ? (
+                      <div className="rounded-lg overflow-hidden border border-slate-200 bg-slate-100">
+                        <iframe
+                          title={`Peta live ${unit.noPol}`}
+                          src={mcEasyOsmEmbedUrl}
+                          className="w-full h-64 border-0"
+                          loading="lazy"
+                        />
+                      </div>
+                    ) : (
+                      <div className="p-4 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-600 text-center">
+                        Koordinat peta belum tersedia dari McEasy. Pantauan
+                        status mesin, kecepatan, dan sinyal tetap diperbarui
+                        setiap 15 detik.
+                      </div>
+                    )}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Ringkasan Komponen Filter (Oli & Solar) */}
+      <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base sm:text-lg font-bold text-slate-900">
+              Komponen Filter (Oli & Solar)
+            </h2>
+            <p className="text-xs text-slate-500">
+              Dicatat manual melalui checklist saat penggantian Oli Mesin
+            </p>
+          </div>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => onEditUnit(unit)}
+              className="min-h-[38px] px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-300 rounded-lg hover:bg-slate-100"
+            >
+              Atur Filter Unit
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {/* Status Filter Oli */}
+          <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-bold text-slate-900">
+                Filter Oli
+              </span>
+              <span
+                className={`text-[11px] font-semibold px-2 py-0.5 rounded border ${
+                  filterHistory.isFilterOliDueOnNextChange
+                    ? 'bg-amber-100 text-amber-900 border-amber-300'
+                    : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                }`}
+              >
+                {filterHistory.isFilterOliDueOnNextChange
+                  ? 'Giliran ganti pada ganti oli berikutnya'
+                  : 'Baru diganti pada ganti oli terakhir'}
+              </span>
+            </div>
+            <div className="text-xs text-slate-600">
+              Aturan unit:{' '}
+              <strong className="text-slate-900">
+                Setiap {filterHistory.filterOliIntervalOli}x ganti oli
+              </strong>
+              {' · '}Ganti oli sejak terakhir:{' '}
+              <strong className="font-mono-tabular text-slate-900">
+                {filterHistory.oliChangesSinceFilterOli}x
+              </strong>
+            </div>
+            <div className="text-xs text-slate-700">
+              Terakhir diganti:{' '}
+              <strong className="text-slate-900">
+                {filterHistory.lastFilterOliLog
+                  ? formatTanggalId(filterHistory.lastFilterOliLog.tanggal)
+                  : 'Belum pernah tercatat'}
+              </strong>
+              {filterHistory.lastFilterOliLog?.kmSaatServis !== null &&
+                filterHistory.lastFilterOliLog?.kmSaatServis !== undefined && (
+                  <span className="font-mono-tabular text-slate-500">
+                    {' '}
+                    ({formatKm(filterHistory.lastFilterOliLog.kmSaatServis)})
+                  </span>
+                )}
+            </div>
+          </div>
+
+          {/* Status Filter Solar per Posisi */}
+          <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-bold text-slate-900">
+                Filter Solar ({unitSolarFilters.length} posisi)
+              </span>
+              <span className="text-[11px] text-slate-500">
+                Mengikuti pergantian oli (centang manual)
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {unitSolarFilters.map((pos) => {
+                const posLog = filterHistory.filterSolarLastByPos[pos];
+                return (
+                  <div
+                    key={pos}
+                    className="bg-white border border-slate-200 rounded-md p-2 text-xs"
+                  >
+                    <div className="font-semibold text-slate-800">{pos}</div>
+                    <div className="text-slate-700 mt-0.5">
+                      {posLog ? formatTanggalId(posLog.tanggal) : 'Belum ada'}
+                    </div>
+                    <div className="font-mono-tabular text-[11px] text-slate-500">
+                      {posLog?.kmSaatServis !== null &&
+                      posLog?.kmSaatServis !== undefined
+                        ? formatKm(posLog.kmSaatServis)
+                        : '-'}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
       </div>
 
       {/* Status Semua Jenis Servis */}
@@ -426,16 +1189,23 @@ export function UnitDetailView({
           {evaluations.map((ev) => {
             const targetKm =
               ev.unit.odometerBerfungsi &&
-              ev.intervalKmDipakai &&
-              ev.intervalKmDipakai > 0 &&
+              Number(ev.intervalKmDipakai) > 0 &&
               ev.lastGantiLog?.kmSaatServis !== null &&
               ev.lastGantiLog?.kmSaatServis !== undefined
-                ? ev.lastGantiLog.kmSaatServis + ev.intervalKmDipakai
+                ? Number(ev.lastGantiLog.kmSaatServis) +
+                  Number(ev.intervalKmDipakai)
                 : null;
             const sisaKm =
-              targetKm !== null && ev.kmSaatIni !== null
-                ? targetKm - ev.kmSaatIni
+              targetKm !== null &&
+              ev.kmSaatIni !== null &&
+              ev.kmSaatIni !== undefined
+                ? targetKm - Number(ev.kmSaatIni)
                 : null;
+            const looksLikeMeterScale =
+              (ev.kmSaatIni !== null && Number(ev.kmSaatIni) >= 5_000_000) ||
+              (ev.lastGantiLog?.kmSaatServis !== null &&
+                ev.lastGantiLog?.kmSaatServis !== undefined &&
+                Number(ev.lastGantiLog.kmSaatServis) >= 5_000_000);
 
             return (
             <div
@@ -503,6 +1273,28 @@ export function UnitDetailView({
                 </div>
               </div>
 
+              {ev.lastCekFilterLog && (
+                <div
+                  className={`p-2.5 rounded-lg border text-xs flex flex-wrap items-center justify-between gap-2 ${
+                    ev.kondisiFilterUdara === 'Harus Ganti'
+                      ? 'bg-red-50 border-red-200 text-red-900'
+                      : ev.kondisiFilterUdara === 'Mulai Kotor'
+                        ? 'bg-amber-50 border-amber-200 text-amber-900'
+                        : 'bg-teal-50/70 border-teal-200 text-teal-900'
+                  }`}
+                >
+                  <span>
+                    Cek/Bersihkan terakhir:{' '}
+                    <strong>
+                      {formatTanggalId(ev.lastCekFilterLog.tanggal)}
+                    </strong>
+                  </span>
+                  <span className="font-bold">
+                    Kondisi: {ev.kondisiFilterUdara || 'Baik'}
+                  </span>
+                </div>
+              )}
+
               {(ev.jatuhTempoTanggal ||
                 targetKm !== null ||
                 ev.estimasiJatuhTempoKmTanggal) && (
@@ -551,6 +1343,18 @@ export function UnitDetailView({
                       )}
                     </span>
                   )}
+                </div>
+              )}
+
+              {looksLikeMeterScale && (
+                <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900">
+                  Nilai KM tercatat di atas 5 juta kemungkinan terbaca dalam
+                  satuan <strong>meter</strong> dari GPS (contoh:{' '}
+                  <span className="font-mono-tabular">90.582.537</span> = sekitar{' '}
+                  <span className="font-mono-tabular">90.583 km</span>). Silakan
+                  perbaiki angka <strong>Update Odometer</strong> di atas dan
+                  edit <strong>KM Saat Servis</strong> pada riwayat ganti
+                  terakhir di bawah.
                 </div>
               )}
 
@@ -740,7 +1544,9 @@ export function UnitDetailView({
                           ? 'bg-slate-900 text-white border-slate-900'
                           : log.jenisKegiatan === 'Bilas'
                             ? 'bg-sky-50 text-sky-800 border-sky-200'
-                            : 'bg-amber-50 text-amber-900 border-amber-300'
+                            : log.jenisKegiatan === 'Cek/Bersihkan'
+                              ? 'bg-teal-50 text-teal-800 border-teal-200'
+                              : 'bg-amber-50 text-amber-900 border-amber-300'
                       }`}
                     >
                       {log.jenisKegiatan}
@@ -748,6 +1554,30 @@ export function UnitDetailView({
                         ? ` ${log.itemDitambahkan}`
                         : ''}
                     </span>
+                    {log.kondisiTemuan && (
+                      <span
+                        className={`text-xs font-semibold px-2 py-0.5 rounded border ${
+                          log.kondisiTemuan === 'Harus Ganti'
+                            ? 'bg-red-50 text-red-800 border-red-200'
+                            : log.kondisiTemuan === 'Mulai Kotor'
+                              ? 'bg-amber-50 text-amber-800 border-amber-200'
+                              : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                        }`}
+                      >
+                        Kondisi: {log.kondisiTemuan}
+                      </span>
+                    )}
+                    {log.filterOliDiganti && (
+                      <span className="text-xs font-semibold px-2 py-0.5 rounded border bg-indigo-50 text-indigo-800 border-indigo-200">
+                        Filter Oli Diganti
+                      </span>
+                    )}
+                    {log.filterSolarDiganti &&
+                      log.filterSolarDiganti.length > 0 && (
+                        <span className="text-xs font-semibold px-2 py-0.5 rounded border bg-blue-50 text-blue-800 border-blue-200">
+                          Filter Solar: {log.filterSolarDiganti.join(', ')}
+                        </span>
+                      )}
                     {log.jumlahLiter !== null &&
                       log.jumlahLiter !== undefined && (
                         <span className="text-xs font-mono-tabular text-slate-700">

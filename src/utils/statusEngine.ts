@@ -1,5 +1,7 @@
 import {
   BilasRadiatorStatus,
+  FILTER_SOLAR_OPTIONS,
+  FilterSolarItem,
   FleetSettings,
   FleetUnit,
   LeakAlertInfo,
@@ -52,6 +54,18 @@ export const DEFAULT_CORE_SERVICE_TYPES: Omit<ServiceType, 'createdAt' | 'update
     batasSegera: 90,
     isCore: true,
     urutan: 2,
+    isDeleted: false,
+  },
+  {
+    id: 'srv_filter_udara',
+    nama: 'Filter Udara',
+    slug: 'filter-udara',
+    intervalKm: 40000,
+    intervalBulan: 12,
+    batasWaspada: 80,
+    batasSegera: 90,
+    isCore: true,
+    urutan: 3,
     isDeleted: false,
   },
 ];
@@ -137,6 +151,97 @@ export function isCoolantService(st: ServiceType): boolean {
 
 export function isOliMesinService(st: ServiceType): boolean {
   return st.slug === 'oli-mesin' || st.nama.trim().toLowerCase() === 'oli mesin';
+}
+
+export function isFilterUdaraService(st: ServiceType): boolean {
+  return (
+    st.slug === 'filter-udara' || st.nama.trim().toLowerCase() === 'filter udara'
+  );
+}
+
+export function getUnitFilterSolarList(unit: FleetUnit): FilterSolarItem[] {
+  const raw = unit.filterSolarList;
+  if (!Array.isArray(raw) || raw.length === 0) {
+    return [...FILTER_SOLAR_OPTIONS];
+  }
+  const allowed = new Set<FilterSolarItem>(FILTER_SOLAR_OPTIONS);
+  const filtered = FILTER_SOLAR_OPTIONS.filter(
+    (opt) => allowed.has(opt) && raw.includes(opt)
+  );
+  return filtered.length > 0 ? filtered : [...FILTER_SOLAR_OPTIONS];
+}
+
+export function getUnitFilterOliInterval(unit: FleetUnit): 1 | 2 {
+  return unit.filterOliIntervalOli === 1 ? 1 : 2;
+}
+
+export interface FilterComponentHistory {
+  filterOliIntervalOli: 1 | 2;
+  lastFilterOliLog: ServiceLog | null;
+  oliChangesSinceFilterOli: number;
+  isFilterOliDueOnNextChange: boolean;
+  filterSolarLastByPos: Record<FilterSolarItem, ServiceLog | null>;
+}
+
+export function getFilterComponentHistory(
+  unit: FleetUnit,
+  allServiceLogs: ServiceLog[]
+): FilterComponentHistory {
+  const interval = getUnitFilterOliInterval(unit);
+  const unitLogsDesc = allServiceLogs
+    .filter((l) => !l.isDeleted && l.unitId === unit.id)
+    .sort((a, b) => {
+      if (a.tanggal !== b.tanggal) return b.tanggal.localeCompare(a.tanggal);
+      return b.createdAt.localeCompare(a.createdAt);
+    });
+
+  const lastFilterOliLog =
+    unitLogsDesc.find((l) => l.filterOliDiganti === true) || null;
+
+  const oliGantiLogs = unitLogsDesc.filter(
+    (l) =>
+      l.jenisKegiatan === 'Ganti' &&
+      (l.serviceTypeId === 'srv_oli_mesin' ||
+        l.serviceTypeName.trim().toLowerCase() === 'oli mesin')
+  );
+
+  let oliChangesSinceFilterOli = 0;
+  for (const log of oliGantiLogs) {
+    if (lastFilterOliLog) {
+      if (log.id === lastFilterOliLog.id) break;
+      if (
+        log.tanggal < lastFilterOliLog.tanggal ||
+        (log.tanggal === lastFilterOliLog.tanggal &&
+          log.createdAt <= lastFilterOliLog.createdAt)
+      ) {
+        break;
+      }
+    }
+    oliChangesSinceFilterOli++;
+  }
+
+  const isFilterOliDueOnNextChange =
+    interval === 1 ? true : oliChangesSinceFilterOli >= 1;
+
+  const filterSolarLastByPos: Record<FilterSolarItem, ServiceLog | null> = {
+    Atas: null,
+    'Bawah 1': null,
+    'Bawah 2': null,
+  };
+  for (const pos of FILTER_SOLAR_OPTIONS) {
+    filterSolarLastByPos[pos] =
+      unitLogsDesc.find(
+        (l) => Array.isArray(l.filterSolarDiganti) && l.filterSolarDiganti.includes(pos)
+      ) || null;
+  }
+
+  return {
+    filterOliIntervalOli: interval,
+    lastFilterOliLog,
+    oliChangesSinceFilterOli,
+    isFilterOliDueOnNextChange,
+    filterSolarLastByPos,
+  };
 }
 
 export function getAllAvailableUnitTypes(
@@ -317,6 +422,26 @@ export function evaluateUnitService(
         return b.createdAt.localeCompare(a.createdAt);
       })[0] ?? null;
 
+  // Cari catatan Cek/Bersihkan terbaru setelah atau setara Ganti terakhir (misal untuk Filter Udara)
+  const lastCekFilterLog =
+    allServiceLogs
+      .filter(
+        (l) =>
+          !l.isDeleted &&
+          l.unitId === unit.id &&
+          l.serviceTypeId === serviceType.id &&
+          l.jenisKegiatan === 'Cek/Bersihkan' &&
+          (!lastGantiLog ||
+            l.tanggal > lastGantiLog.tanggal ||
+            (l.tanggal === lastGantiLog.tanggal &&
+              l.createdAt > lastGantiLog.createdAt))
+      )
+      .sort((a, b) => {
+        if (a.tanggal !== b.tanggal) return b.tanggal.localeCompare(a.tanggal);
+        return b.createdAt.localeCompare(a.createdAt);
+      })[0] ?? null;
+  const kondisiFilterUdara = lastCekFilterLog?.kondisiTemuan ?? null;
+
   // Kasus khusus: Unit berjenis cairan "Air Biasa" pada layanan Coolant
   if (unit.jenisCairan === 'Air Biasa' && isCoolantService(serviceType)) {
     const bilasStatus = evaluateBilasRadiator(
@@ -351,13 +476,30 @@ export function evaluateUnitService(
   }
 
   // Cek Data jika odometer berfungsi, interval KM aktif, dan KM saat ini < KM ganti terakhir
-  const kmSaatIni = latestOdo.km;
-  const lastGantiKm = lastGantiLog?.kmSaatServis ?? null;
+  const rawKmSaatIni =
+    latestOdo.km !== null && latestOdo.km !== undefined
+      ? Number(latestOdo.km)
+      : null;
+  const kmSaatIni =
+    rawKmSaatIni !== null && Number.isFinite(rawKmSaatIni) ? rawKmSaatIni : null;
+  const rawLastGantiKm =
+    lastGantiLog?.kmSaatServis !== null &&
+    lastGantiLog?.kmSaatServis !== undefined
+      ? Number(lastGantiLog.kmSaatServis)
+      : null;
+  const lastGantiKm =
+    rawLastGantiKm !== null && Number.isFinite(rawLastGantiKm)
+      ? rawLastGantiKm
+      : null;
+  const intervalKmNum =
+    intervalKmDipakai !== null && intervalKmDipakai !== undefined
+      ? Number(intervalKmDipakai)
+      : null;
 
   if (
     unit.odometerBerfungsi &&
-    intervalKmDipakai &&
-    intervalKmDipakai > 0 &&
+    intervalKmNum &&
+    intervalKmNum > 0 &&
     kmSaatIni !== null &&
     lastGantiKm !== null &&
     kmSaatIni < lastGantiKm
@@ -372,12 +514,14 @@ export function evaluateUnitService(
       sortPct: -1,
       cekTanggalGanti: false,
       pemicu: null,
-      intervalKmDipakai,
+      intervalKmDipakai: intervalKmNum,
       intervalBulanDipakai,
       isOverride,
       kmSaatIni,
       kmSaatIniTanggal: latestOdo.tanggal,
       lastGantiLog,
+      lastCekFilterLog,
+      kondisiFilterUdara,
       jatuhTempoTanggal:
         lastGantiLog?.tanggal && intervalBulanDipakai
           ? addMonthsIso(lastGantiLog.tanggal, intervalBulanDipakai)
@@ -393,13 +537,13 @@ export function evaluateUnitService(
   let estimasiJatuhTempoKmTanggal: string | null = null;
   if (
     unit.odometerBerfungsi &&
-    intervalKmDipakai &&
-    intervalKmDipakai > 0 &&
+    intervalKmNum &&
+    intervalKmNum > 0 &&
     kmSaatIni !== null &&
     lastGantiKm !== null
   ) {
-    pctKm = Math.round(((kmSaatIni - lastGantiKm) / intervalKmDipakai) * 1000) / 10;
-    const targetKm = lastGantiKm + intervalKmDipakai;
+    pctKm = Math.round(((kmSaatIni - lastGantiKm) / intervalKmNum) * 1000) / 10;
+    const targetKm = lastGantiKm + intervalKmNum;
     const remainingKm = targetKm - kmSaatIni;
     const baseDate = latestOdo.tanggal || today;
     const estDays = remainingKm / Math.max(1, avgKmPerDay);
@@ -423,16 +567,17 @@ export function evaluateUnitService(
     pctWaktu = Math.round((elapsedDays / totalDays) * 1000) / 10;
   }
 
-  // Jika keduanya null -> Belum Diisi
+  // Jika keduanya null -> Belum Diisi (namun jika cek kondisi Harus Ganti -> langsung Segera)
   if (pctKm === null && pctWaktu === null) {
+    const forcedSegera = kondisiFilterUdara === 'Harus Ganti';
     return {
       unit,
       serviceType,
-      status: 'Belum Diisi',
+      status: forcedSegera ? 'Segera' : 'Belum Diisi',
       pctKm: null,
       pctWaktu: null,
       pctTerpakai: null,
-      sortPct: -1,
+      sortPct: forcedSegera ? 95 : -1,
       cekTanggalGanti: false,
       pemicu: null,
       intervalKmDipakai,
@@ -441,6 +586,8 @@ export function evaluateUnitService(
       kmSaatIni,
       kmSaatIniTanggal: latestOdo.tanggal,
       lastGantiLog,
+      lastCekFilterLog,
+      kondisiFilterUdara,
       jatuhTempoTanggal,
       estimasiJatuhTempoKmTanggal,
       avgKmPerDay,
@@ -472,11 +619,16 @@ export function evaluateUnitService(
   let status: ServiceStatusCode = 'Aman';
   if (pctTerpakai >= 100) {
     status = 'Lewat Jadwal';
-  } else if (pctTerpakai >= batasSegera) {
+  } else if (pctTerpakai >= batasSegera || kondisiFilterUdara === 'Harus Ganti') {
     status = 'Segera';
   } else if (pctTerpakai >= batasWaspada) {
     status = 'Waspada';
   }
+
+  const effectiveSortPct =
+    kondisiFilterUdara === 'Harus Ganti'
+      ? Math.max(Math.min(pctTerpakai, 200), 95)
+      : Math.min(pctTerpakai, 200);
 
   return {
     unit,
@@ -485,7 +637,7 @@ export function evaluateUnitService(
     pctKm,
     pctWaktu,
     pctTerpakai,
-    sortPct: Math.min(pctTerpakai, 200),
+    sortPct: effectiveSortPct,
     cekTanggalGanti: pctTerpakai > 200,
     pemicu,
     intervalKmDipakai,
@@ -494,6 +646,8 @@ export function evaluateUnitService(
     kmSaatIni,
     kmSaatIniTanggal: latestOdo.tanggal,
     lastGantiLog,
+    lastCekFilterLog,
+    kondisiFilterUdara,
     jatuhTempoTanggal,
     estimasiJatuhTempoKmTanggal,
     avgKmPerDay,

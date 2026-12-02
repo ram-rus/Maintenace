@@ -45,6 +45,9 @@ export interface HistoryExportRow {
   kegiatan: string;
   yangDitambahkan: string;
   liter: number | null;
+  filterOli: string;
+  filterSolar: string;
+  kondisiTemuan: string;
   catatan: string;
   dicatatOleh: string;
   waktuCatat: string;
@@ -236,6 +239,9 @@ export function buildStatusUnitExportRows(params: {
 
       const flags: string[] = [];
       if (ev.cekTanggalGanti) flags.push('Cek tanggal ganti');
+      if (ev.kondisiFilterUdara) {
+        flags.push(`Cek Filter: ${ev.kondisiFilterUdara}`);
+      }
       if (leak?.isCurigaBocor) {
         flags.push(`Curiga Bocor (${leak.recentTambahCount}x)`);
       }
@@ -291,6 +297,12 @@ export function buildServiceHistoryExportRows(params: {
       kegiatan: l.jenisKegiatan,
       yangDitambahkan: l.itemDitambahkan || '',
       liter: l.jumlahLiter ?? null,
+      filterOli: l.filterOliDiganti ? 'Diganti' : '',
+      filterSolar:
+        l.filterSolarDiganti && l.filterSolarDiganti.length > 0
+          ? l.filterSolarDiganti.join(', ')
+          : '',
+      kondisiTemuan: l.kondisiTemuan || '',
       catatan: l.catatan || '',
       dicatatOleh: l.dicatatOleh || '',
       waktuCatat: l.createdAt,
@@ -456,6 +468,9 @@ export async function generateServiceHistoryExcelBuffer(
     'Kegiatan',
     'Yang Ditambahkan',
     'Liter',
+    'Filter Oli',
+    'Filter Solar',
+    'Kondisi Temuan',
     'Catatan',
     'Dicatat Oleh',
     'Waktu Catat',
@@ -472,6 +487,9 @@ export async function generateServiceHistoryExcelBuffer(
       r.kegiatan,
       r.yangDitambahkan,
       r.liter,
+      r.filterOli,
+      r.filterSolar,
+      r.kondisiTemuan,
       r.catatan,
       r.dicatatOleh,
       parseIsoToExcelUtcDate(r.waktuCatat),
@@ -489,7 +507,7 @@ export async function generateServiceHistoryExcelBuffer(
     if (typeof literCell.value === 'number') {
       literCell.numFmt = '0.0';
     }
-    const createdCell = excelRow.getCell(10);
+    const createdCell = excelRow.getCell(13);
     if (createdCell.value instanceof Date) {
       createdCell.numFmt = 'yyyy-mm-dd hh:mm';
     }
@@ -497,7 +515,7 @@ export async function generateServiceHistoryExcelBuffer(
 
   styleHeaderAndViews(sheet, headers.length);
   autoFitWorksheetColumns(sheet, headers, [
-    14, 16, 14, 12, 12, 18, 10, 30, 24, 19,
+    14, 16, 14, 12, 14, 18, 10, 12, 22, 16, 30, 24, 19,
   ]);
 
   return workbook.xlsx.writeBuffer();
@@ -589,6 +607,9 @@ export async function exportServiceHistoryFile(params: {
     'Kegiatan',
     'Yang Ditambahkan',
     'Liter',
+    'Filter Oli',
+    'Filter Solar',
+    'Kondisi Temuan',
     'Catatan',
     'Dicatat Oleh',
     'Waktu Catat',
@@ -602,6 +623,9 @@ export async function exportServiceHistoryFile(params: {
     r.kegiatan,
     r.yangDitambahkan,
     r.liter !== null ? String(r.liter) : '',
+    r.filterOli,
+    r.filterSolar,
+    r.kondisiTemuan,
     r.catatan,
     r.dicatatOleh,
     r.waktuCatat,

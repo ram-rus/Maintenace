@@ -60,12 +60,12 @@ export function UnitListView({
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+      <div className="bg-white rounded-xl p-4 sm:p-5 shadow-[0_1px_4px_rgba(15,23,42,0.05)] border border-slate-200/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold text-slate-900">
+          <h1 className="font-display text-lg sm:text-xl font-bold text-[#0f172a]">
             Data Armada MMS
           </h1>
-          <p className="text-sm text-slate-600 mt-0.5">
+          <p className="text-xs sm:text-sm text-[#64748b] mt-0.5">
             Total {units.filter((u) => !u.isDeleted).length} unit terdaftar ·{' '}
             Klik No Pol untuk melihat detail & riwayat servis
           </p>
@@ -80,9 +80,9 @@ export function UnitListView({
                 unitAktifMode: filterAktif,
               })
             }
-            className="min-h-[44px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
+            className="min-h-[42px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-[#0f172a] bg-[#f2f4f6] rounded-lg hover:bg-[#e6e8ea] transition-colors"
           >
-            <Download className="w-4 h-4" />
+            <Download className="w-4 h-4 text-[#64748b]" />
             Ekspor Excel / CSV
           </button>
           {isAdmin && (
@@ -90,15 +90,15 @@ export function UnitListView({
               <button
                 type="button"
                 onClick={onOpenImport}
-                className="min-h-[44px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
+                className="min-h-[42px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-[#0f172a] bg-[#f2f4f6] rounded-lg hover:bg-[#e6e8ea] transition-colors"
               >
-                <FileSpreadsheet className="w-4 h-4" />
+                <FileSpreadsheet className="w-4 h-4 text-[#64748b]" />
                 Impor Excel / CSV
               </button>
               <button
                 type="button"
                 onClick={onOpenAddUnit}
-                className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800"
+                className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#0037b0] rounded-lg hover:bg-[#1d4ed8] transition-colors shadow-xs"
               >
                 <Plus className="w-4 h-4" />
                 Tambah Unit
@@ -109,21 +109,21 @@ export function UnitListView({
       </div>
 
       {/* Filter Bar */}
-      <div className="bg-white border border-slate-200 rounded-xl p-3.5 grid grid-cols-1 sm:grid-cols-3 gap-3">
+      <div className="bg-white rounded-xl p-4 shadow-[0_1px_4px_rgba(15,23,42,0.05)] border border-slate-200/70 grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div className="relative">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <Search className="w-4 h-4 text-[#64748b] absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Cari No Pol, sopir, merk..."
-            className="w-full min-h-[44px] pl-9 pr-3 py-2 text-sm border border-slate-300 rounded-lg"
+            className="w-full min-h-[44px] pl-9 pr-3 py-2 text-sm bg-[#f2f4f6] border border-transparent rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0037b0]"
           />
         </div>
         <select
           value={filterTipe}
           onChange={(e) => setFilterTipe(e.target.value)}
-          className="w-full min-h-[44px] px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+          className="w-full min-h-[44px] px-3 py-2 text-sm bg-[#f2f4f6] border border-transparent rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0037b0]"
         >
           <option value="SEMUA">Semua Tipe</option>
           {availableTypes.map((t) => (
@@ -137,7 +137,7 @@ export function UnitListView({
           onChange={(e) =>
             setFilterAktif(e.target.value as 'aktif' | 'semua' | 'nonaktif')
           }
-          className="w-full min-h-[44px] px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+          className="w-full min-h-[44px] px-3 py-2 text-sm bg-[#f2f4f6] border border-transparent rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0037b0]"
         >
           <option value="aktif">Unit Aktif Saja</option>
           <option value="semua">Semua (Aktif & Nonaktif)</option>
@@ -146,16 +146,16 @@ export function UnitListView({
       </div>
 
       {/* Daftar Unit */}
-      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+      <div className="bg-white rounded-xl shadow-[0_1px_4px_rgba(15,23,42,0.05)] border border-slate-200/70 overflow-hidden">
         {filtered.length === 0 ? (
-          <div className="p-8 text-center text-sm text-slate-500">
+          <div className="p-8 text-center text-sm text-[#64748b]">
             Tidak ada unit yang sesuai dengan filter.
           </div>
         ) : (
           <>
             <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left border-collapse text-sm">
-                <thead className="bg-slate-50 border-b border-slate-200 text-xs text-slate-600">
+                <thead className="bg-[#f2f4f6] text-[11px] font-semibold uppercase tracking-wider text-[#64748b]">
                   <tr>
                     <th className="py-2.5 px-4 font-semibold">No Pol</th>
                     <th className="py-2.5 px-3 font-semibold">Tipe / Merk</th>
@@ -181,13 +181,13 @@ export function UnitListView({
                     return (
                       <tr
                         key={u.id}
-                        className="hover:bg-slate-50 transition-colors"
+                        className="hover:bg-[#f2f4f6]/60 transition-colors"
                       >
-                        <td className="py-3 px-4">
+                        <td className="py-3.5 px-4">
                           <button
                             type="button"
                             onClick={() => onSelectUnit(u.id)}
-                            className="font-mono-tabular font-bold text-slate-900 hover:text-blue-700 hover:underline"
+                            className="font-mono-tabular font-bold text-[#0f172a] hover:text-[#0037b0] hover:underline"
                           >
                             {u.noPol}
                           </button>

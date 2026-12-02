@@ -19,6 +19,15 @@ export interface CustomIntervalOverride {
   intervalBulan?: number | null;
 }
 
+export type FilterSolarItem = 'Atas' | 'Bawah 1' | 'Bawah 2';
+export const FILTER_SOLAR_OPTIONS: FilterSolarItem[] = [
+  'Atas',
+  'Bawah 1',
+  'Bawah 2',
+];
+
+export type KondisiTemuan = 'Baik' | 'Mulai Kotor' | 'Harus Ganti';
+
 export interface FleetUnit {
   id: string;
   noPol: string;
@@ -35,6 +44,8 @@ export interface FleetUnit {
   rata2KmPerHari?: number | null;
   currentKm?: number | null;
   currentKmDate?: string | null; // YYYY-MM-DD
+  filterSolarList?: FilterSolarItem[] | null;
+  filterOliIntervalOli?: 1 | 2 | null;
   isDeleted: boolean;
   deletedAt?: string | null;
   deletedBy?: string | null;
@@ -47,7 +58,7 @@ export interface FleetUnit {
 export interface ServiceType {
   id: string;
   nama: string;
-  slug: string; // e.g. 'coolant', 'oli-mesin'
+  slug: string; // e.g. 'coolant', 'oli-mesin', 'filter-udara'
   intervalKm: number | null;
   intervalBulan: number | null;
   batasWaspada: number; // default 80
@@ -61,7 +72,7 @@ export interface ServiceType {
   updatedAt: string;
 }
 
-export type JenisKegiatan = 'Ganti' | 'Tambah' | 'Bilas';
+export type JenisKegiatan = 'Ganti' | 'Tambah' | 'Bilas' | 'Cek/Bersihkan';
 export type ItemDitambahkan = 'Coolant' | 'Air Biasa' | 'Oli';
 
 export interface ServiceLog {
@@ -75,6 +86,9 @@ export interface ServiceLog {
   jenisKegiatan: JenisKegiatan;
   itemDitambahkan?: ItemDitambahkan | null;
   jumlahLiter?: number | null;
+  filterOliDiganti?: boolean | null;
+  filterSolarDiganti?: FilterSolarItem[] | null;
+  kondisiTemuan?: KondisiTemuan | null;
   catatan: string;
   dicatatOleh: string;
   isDeleted: boolean;
@@ -159,6 +173,8 @@ export interface UnitServiceEvaluation {
   kmSaatIni: number | null;
   kmSaatIniTanggal: string | null;
   lastGantiLog: ServiceLog | null;
+  lastCekFilterLog?: ServiceLog | null;
+  kondisiFilterUdara?: KondisiTemuan | null;
   jatuhTempoTanggal: string | null;
   estimasiJatuhTempoKmTanggal: string | null;
   avgKmPerDay: number;

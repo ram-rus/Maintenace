@@ -2,9 +2,16 @@ import React, { useEffect, useState } from 'react';
 import { Check, X } from 'lucide-react';
 import { useFleet } from '../context/FleetContext';
 import { getFriendlyFirestoreErrorMessage } from '../firebase';
-import { FleetUnit, JenisCairan } from '../types/fleet';
+import {
+  FILTER_SOLAR_OPTIONS,
+  FilterSolarItem,
+  FleetUnit,
+  JenisCairan,
+} from '../types/fleet';
 import {
   getAllAvailableUnitTypes,
+  getUnitFilterOliInterval,
+  getUnitFilterSolarList,
   normalizeNoPol,
   todayIso,
 } from '../utils/statusEngine';
@@ -35,6 +42,10 @@ export function UnitFormModal({
   const [bilasTerakhir, setBilasTerakhir] = useState('');
   const [rata2KmPerHari, setRata2KmPerHari] = useState('');
   const [initialKm, setInitialKm] = useState('');
+  const [filterSolarList, setFilterSolarList] = useState<FilterSolarItem[]>([
+    ...FILTER_SOLAR_OPTIONS,
+  ]);
+  const [filterOliIntervalOli, setFilterOliIntervalOli] = useState<1 | 2>(2);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -62,6 +73,8 @@ export function UnitFormModal({
         editingUnit.rata2KmPerHari ? String(editingUnit.rata2KmPerHari) : ''
       );
       setInitialKm('');
+      setFilterSolarList(getUnitFilterSolarList(editingUnit));
+      setFilterOliIntervalOli(getUnitFilterOliInterval(editingUnit));
     } else {
       setNoPol('');
       setSopir('');
@@ -77,6 +90,8 @@ export function UnitFormModal({
       setBilasTerakhir('');
       setRata2KmPerHari('');
       setInitialKm('');
+      setFilterSolarList([...FILTER_SOLAR_OPTIONS]);
+      setFilterOliIntervalOli(2);
     }
   }, [open, editingUnit]);
 
@@ -145,6 +160,13 @@ export function UnitFormModal({
       return;
     }
 
+    if (filterSolarList.length === 0) {
+      setErrorMsg(
+        'Pilih minimal 1 posisi Filter Solar yang terpasang pada unit ini.'
+      );
+      return;
+    }
+
     setSubmitting(true);
     try {
       if (useCustomTipe && finalTipe) {
@@ -170,6 +192,8 @@ export function UnitFormModal({
           bilasRadiatorTerakhir:
             jenisCairan === 'Air Biasa' ? bilasTerakhir || null : null,
           rata2KmPerHari: rata2Num,
+          filterSolarList,
+          filterOliIntervalOli,
         });
       } else {
         await addUnit({
@@ -187,6 +211,8 @@ export function UnitFormModal({
           rata2KmPerHari: rata2Num,
           initialKm: kmNum,
           initialKmDate: kmNum !== null ? todayIso() : null,
+          filterSolarList,
+          filterOliIntervalOli,
         });
       }
       onClose();
@@ -406,6 +432,87 @@ export function UnitFormModal({
                 </div>
               </div>
             )}
+          </div>
+
+          {/* Pengaturan Filter Oli & Filter Solar */}
+          <div className="space-y-3 p-3.5 rounded-lg bg-slate-50 border border-slate-200">
+            <div>
+              <div className="text-sm font-medium text-slate-800">
+                Pengaturan Filter Oli & Filter Solar
+              </div>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Menentukan checklist dan pengingat otomatis saat mencatat ganti
+                oli mesin.
+              </p>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-medium text-slate-700">
+                Posisi Filter Solar pada Unit Ini
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {FILTER_SOLAR_OPTIONS.map((pos) => {
+                  const checked = filterSolarList.includes(pos);
+                  return (
+                    <label
+                      key={pos}
+                      className={`min-h-[44px] px-3 py-2 rounded-lg border text-xs font-semibold flex items-center gap-2 cursor-pointer transition-colors ${
+                        checked
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => {
+                          setFilterSolarList((prev) => {
+                            const next = prev.includes(pos)
+                              ? prev.filter((item) => item !== pos)
+                              : [...prev, pos];
+                            return FILTER_SOLAR_OPTIONS.filter((opt) =>
+                              next.includes(opt)
+                            );
+                          });
+                        }}
+                        className="w-4 h-4 rounded accent-blue-600"
+                      />
+                      <span>Filter Solar {pos}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-medium text-slate-700">
+                Jadwal Ganti Filter Oli
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setFilterOliIntervalOli(1)}
+                  className={`min-h-[44px] px-3 py-2 text-xs font-semibold rounded-lg border transition-colors ${
+                    filterOliIntervalOli === 1
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                  }`}
+                >
+                  Setiap 1x Ganti Oli
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFilterOliIntervalOli(2)}
+                  className={`min-h-[44px] px-3 py-2 text-xs font-semibold rounded-lg border transition-colors ${
+                    filterOliIntervalOli === 2
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                  }`}
+                >
+                  Setiap 2x Ganti Oli
+                </button>
+              </div>
+            </div>
           </div>
 
           <div className="space-y-1.5">
