@@ -18,6 +18,7 @@ export interface ActiveStatusExportFilter {
   focusedServiceId?: string;
   onlyDoubleOverdue?: boolean;
   onlyCurigaBocor?: boolean;
+  onlyAccuPremature?: boolean;
   unitAktifMode?: 'aktif' | 'semua' | 'nonaktif';
 }
 
@@ -76,6 +77,7 @@ export function ExportModal({
           activeStatusFilter.focusedServiceId !== 'SEMUA') ||
         activeStatusFilter.onlyDoubleOverdue ||
         activeStatusFilter.onlyCurigaBocor ||
+        activeStatusFilter.onlyAccuPremature ||
         (activeStatusFilter.unitAktifMode &&
           activeStatusFilter.unitAktifMode !== 'aktif'))
   );

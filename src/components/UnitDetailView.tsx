@@ -30,7 +30,9 @@ import {
   formatTanggalId,
   getFilterComponentHistory,
   getLatestOdometerForUnit,
+  getUnitAccuCount,
   getUnitFilterSolarList,
+  isAccuService,
   isCoolantService,
   todayIso,
 } from '../utils/statusEngine';
@@ -418,8 +420,11 @@ export function UnitDetailView({
     e.preventDefault();
     if (!overrideServiceId) return;
     setActionError(null);
+    const targetSvc = serviceTypes.find((s) => s.id === overrideServiceId);
+    const isAccuTarget = targetSvc ? isAccuService(targetSvc) : false;
     const nextOverrides = { ...(unit.customIntervals || {}) };
-    const kmVal = overrideKm.trim() === '' ? null : Number(overrideKm);
+    const kmVal =
+      isAccuTarget || overrideKm.trim() === '' ? null : Number(overrideKm);
     const blnVal = overrideBulan.trim() === '' ? null : Number(overrideBulan);
 
     if (kmVal === null && blnVal === null) {
@@ -536,6 +541,7 @@ export function UnitDetailView({
               {unit.merkType ? ` · ${unit.merkType}` : ''}
               {unit.tahun ? ` · Tahun ${unit.tahun}` : ''}
               {unit.sopir ? ` · Sopir: ${unit.sopir}` : ''}
+              {` · Konfigurasi: ${getUnitAccuCount(unit)} Accu`}
             </p>
           </div>
 
@@ -1201,11 +1207,6 @@ export function UnitDetailView({
               ev.kmSaatIni !== undefined
                 ? targetKm - Number(ev.kmSaatIni)
                 : null;
-            const looksLikeMeterScale =
-              (ev.kmSaatIni !== null && Number(ev.kmSaatIni) >= 5_000_000) ||
-              (ev.lastGantiLog?.kmSaatServis !== null &&
-                ev.lastGantiLog?.kmSaatServis !== undefined &&
-                Number(ev.lastGantiLog.kmSaatServis) >= 5_000_000);
 
             return (
             <div
@@ -1225,53 +1226,123 @@ export function UnitDetailView({
                     )}
                   </div>
                   <p className="text-xs text-slate-500 font-mono-tabular">
-                    Interval:{' '}
-                    {ev.intervalKmDipakai
-                      ? `${ev.intervalKmDipakai.toLocaleString('id-ID')} km`
-                      : '-'}{' '}
-                    /{' '}
-                    {ev.intervalBulanDipakai
-                      ? `${ev.intervalBulanDipakai} bln`
-                      : '-'}
+                    {isAccuService(ev.serviceType) ? (
+                      <>
+                        Batas minimal:{' '}
+                        {ev.intervalBulanDipakai
+                          ? `${ev.intervalBulanDipakai} bln`
+                          : '12 bln'}{' '}
+                        · Tanpa batas KM
+                      </>
+                    ) : (
+                      <>
+                        Interval:{' '}
+                        {ev.intervalKmDipakai
+                          ? `${ev.intervalKmDipakai.toLocaleString('id-ID')} km`
+                          : '-'}{' '}
+                        /{' '}
+                        {ev.intervalBulanDipakai
+                          ? `${ev.intervalBulanDipakai} bln`
+                          : '-'}
+                      </>
+                    )}
                   </p>
                 </div>
                 <StatusBadge status={ev.status} />
               </div>
 
-              <div className="grid grid-cols-3 gap-2 text-xs bg-slate-50 rounded-lg p-3 border border-slate-100">
-                <div>
-                  <div className="text-slate-500">% Terpakai</div>
-                  <div className="font-mono-tabular font-bold text-sm text-slate-900">
-                    {ev.pctTerpakai !== null
-                      ? `${ev.pctTerpakai.toFixed(0)}%`
-                      : '-'}
+              {ev.accuSummary ? (
+                <div className="grid grid-cols-3 gap-2 text-xs bg-slate-50 rounded-lg p-3 border border-slate-100">
+                  <div>
+                    <div className="text-slate-500">Umur Pakai</div>
+                    <div className="font-mono-tabular font-bold text-sm text-slate-900">
+                      {ev.accuSummary.dominantSlot &&
+                      ev.accuSummary.dominantSlot.elapsedMonths !== null
+                        ? `${ev.accuSummary.dominantSlot.elapsedMonths} bln`
+                        : '-'}
+                    </div>
+                    <div
+                      className={`text-[11px] font-medium ${
+                        ev.accuSummary.hasCurrentPremature
+                          ? 'text-red-700'
+                          : ev.accuSummary.dominantSlot &&
+                              ev.accuSummary.dominantSlot.elapsedMonths !== null &&
+                              ev.accuSummary.dominantSlot.elapsedMonths >=
+                                (ev.intervalBulanDipakai ?? 12)
+                            ? 'text-emerald-700'
+                            : 'text-slate-500'
+                      }`}
+                    >
+                      {ev.accuSummary.hasCurrentPremature
+                        ? 'Kendala kelistrikan'
+                        : ev.accuSummary.dominantSlot &&
+                            ev.accuSummary.dominantSlot.elapsedMonths !== null &&
+                            ev.accuSummary.dominantSlot.elapsedMonths >=
+                              (ev.intervalBulanDipakai ?? 12)
+                          ? 'Awet · Bagus'
+                          : 'Pantau umur pakai'}
+                    </div>
                   </div>
-                  <div className="text-[11px] text-slate-500">
-                    Pemicu: {ev.pemicu || '-'}
+                  <div>
+                    <div className="text-slate-500">Batas Minimal</div>
+                    <div className="font-mono-tabular font-semibold text-slate-800">
+                      {ev.intervalBulanDipakai ?? 12} bln
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      Lebih lama lebih bagus
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-slate-500">Ganti Terakhir</div>
+                    <div className="font-medium text-slate-900">
+                      {ev.lastGantiLog
+                        ? formatTanggalId(ev.lastGantiLog.tanggal)
+                        : 'Belum ada'}
+                    </div>
+                    <div className="font-mono-tabular text-[11px] text-slate-500">
+                      {ev.lastGantiLog?.kmSaatServis !== null &&
+                      ev.lastGantiLog?.kmSaatServis !== undefined
+                        ? formatKm(ev.lastGantiLog.kmSaatServis)
+                        : '-'}
+                    </div>
                   </div>
                 </div>
-                <div>
-                  <div className="text-slate-500">% KM / % Waktu</div>
-                  <div className="font-mono-tabular font-semibold text-slate-800">
-                    {ev.pctKm !== null ? `${ev.pctKm.toFixed(0)}%` : '-'} /{' '}
-                    {ev.pctWaktu !== null ? `${ev.pctWaktu.toFixed(0)}%` : '-'}
+              ) : (
+                <div className="grid grid-cols-3 gap-2 text-xs bg-slate-50 rounded-lg p-3 border border-slate-100">
+                  <div>
+                    <div className="text-slate-500">% Terpakai</div>
+                    <div className="font-mono-tabular font-bold text-sm text-slate-900">
+                      {ev.pctTerpakai !== null
+                        ? `${ev.pctTerpakai.toFixed(0)}%`
+                        : '-'}
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      Pemicu: {ev.pemicu || '-'}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-slate-500">% KM / % Waktu</div>
+                    <div className="font-mono-tabular font-semibold text-slate-800">
+                      {ev.pctKm !== null ? `${ev.pctKm.toFixed(0)}%` : '-'} /{' '}
+                      {ev.pctWaktu !== null ? `${ev.pctWaktu.toFixed(0)}%` : '-'}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-slate-500">Ganti Terakhir</div>
+                    <div className="font-medium text-slate-900">
+                      {ev.lastGantiLog
+                        ? formatTanggalId(ev.lastGantiLog.tanggal)
+                        : 'Belum ada'}
+                    </div>
+                    <div className="font-mono-tabular text-[11px] text-slate-500">
+                      {ev.lastGantiLog?.kmSaatServis !== null &&
+                      ev.lastGantiLog?.kmSaatServis !== undefined
+                        ? formatKm(ev.lastGantiLog.kmSaatServis)
+                        : '-'}
+                    </div>
                   </div>
                 </div>
-                <div>
-                  <div className="text-slate-500">Ganti Terakhir</div>
-                  <div className="font-medium text-slate-900">
-                    {ev.lastGantiLog
-                      ? formatTanggalId(ev.lastGantiLog.tanggal)
-                      : 'Belum ada'}
-                  </div>
-                  <div className="font-mono-tabular text-[11px] text-slate-500">
-                    {ev.lastGantiLog?.kmSaatServis !== null &&
-                    ev.lastGantiLog?.kmSaatServis !== undefined
-                      ? formatKm(ev.lastGantiLog.kmSaatServis)
-                      : '-'}
-                  </div>
-                </div>
-              </div>
+              )}
 
               {ev.lastCekFilterLog && (
                 <div
@@ -1295,68 +1366,178 @@ export function UnitDetailView({
                 </div>
               )}
 
-              {(ev.jatuhTempoTanggal ||
-                targetKm !== null ||
-                ev.estimasiJatuhTempoKmTanggal) && (
-                <div className="text-xs text-slate-600 flex flex-col gap-1">
-                  {ev.jatuhTempoTanggal && (
-                    <span>
-                      Jatuh tempo bulan:{' '}
-                      <strong className="font-mono-tabular text-slate-800">
-                        {formatTanggalId(ev.jatuhTempoTanggal)}
-                      </strong>
-                    </span>
-                  )}
-                  {(targetKm !== null || ev.estimasiJatuhTempoKmTanggal) && (
-                    <span>
-                      Jatuh tempo KM:{' '}
-                      {targetKm !== null && (
-                        <strong className="font-mono-tabular text-slate-800">
-                          {formatKm(targetKm)}
-                        </strong>
-                      )}
-                      {sisaKm !== null && (
-                        <span
-                          className={`ml-1 font-mono-tabular ${
-                            sisaKm <= 0
-                              ? 'text-red-700 font-semibold'
-                              : 'text-slate-600'
-                          }`}
-                        >
-                          (
-                          {sisaKm > 0
-                            ? `sisa ${sisaKm.toLocaleString('id-ID')} km`
-                            : sisaKm === 0
-                              ? 'tepat di batas KM'
-                              : `lewat ${Math.abs(sisaKm).toLocaleString('id-ID')} km`}
-                          )
-                        </span>
-                      )}
-                      {ev.estimasiJatuhTempoKmTanggal && (
-                        <span className="text-slate-500">
-                          {' '}
-                          · perkiraan tgl capai KM:{' '}
-                          <strong className="font-mono-tabular text-slate-700">
-                            {formatTanggalId(ev.estimasiJatuhTempoKmTanggal)}
+              {ev.accuSummary && (
+                <div className="space-y-2.5">
+                  {ev.accuSummary.hasCurrentPremature &&
+                    ev.accuSummary.latestPrematureEvent && (
+                      <div className="p-2.5 rounded-lg bg-red-50 border border-red-300 text-xs text-red-900 flex items-start gap-2">
+                        <AlertTriangle className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
+                        <div>
+                          <div className="font-bold">
+                            Kendala: Ganti &lt; 12 Bln (
+                            {ev.accuSummary.latestPrematureEvent.slotLabel})
+                          </div>
+                          <div className="mt-0.5">
+                            Diganti lagi setelah{' '}
+                            <strong>
+                              {ev.accuSummary.latestPrematureEvent.elapsedMonths}{' '}
+                              bulan
+                            </strong>{' '}
+                            dari pemasangan{' '}
+                            {formatTanggalId(
+                              ev.accuSummary.latestPrematureEvent.prevDate
+                            )}
+                            . Periksa pengisian alternator atau kelistrikan
+                            unit.
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                  <div
+                    className={`grid gap-2 ${
+                      ev.accuSummary.accuCount === 1
+                        ? 'grid-cols-1'
+                        : 'grid-cols-1 sm:grid-cols-2'
+                    }`}
+                  >
+                    {ev.accuSummary.slots.map((slot) => (
+                      <div
+                        key={slot.slotNumber}
+                        className={`p-2.5 rounded-lg border text-xs space-y-1 ${
+                          slot.prematureOnCurrent
+                            ? 'bg-red-50/60 border-red-200'
+                            : 'bg-slate-50 border-slate-200'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-slate-900">
+                            {slot.slotLabel}
+                          </span>
+                          <StatusBadge status={slot.status} compact />
+                        </div>
+                        <div className="text-slate-700">
+                          Ganti terakhir:{' '}
+                          <strong className="font-mono-tabular">
+                            {slot.lastDate
+                              ? formatTanggalId(slot.lastDate)
+                              : 'Belum tercatat'}
                           </strong>
-                        </span>
-                      )}
-                    </span>
-                  )}
+                        </div>
+                        {slot.targetMinDate && slot.elapsedMonths !== null && (
+                          <div
+                            className={
+                              !slot.prematureOnCurrent &&
+                              slot.elapsedMonths >= (ev.intervalBulanDipakai ?? 12)
+                                ? 'text-emerald-700 font-semibold'
+                                : 'text-slate-600'
+                            }
+                          >
+                            {!slot.prematureOnCurrent &&
+                            slot.elapsedMonths >= (ev.intervalBulanDipakai ?? 12) ? (
+                              <>
+                                Awet {slot.elapsedMonths} bln · Lolos min.{' '}
+                                {ev.intervalBulanDipakai ?? 12} bln (batas min.{' '}
+                                <span className="font-mono-tabular">
+                                  {formatTanggalId(slot.targetMinDate)}
+                                </span>
+                                )
+                              </>
+                            ) : (
+                              <>
+                                Umur {slot.elapsedMonths} bln · Batas min.{' '}
+                                {ev.intervalBulanDipakai ?? 12} bln:{' '}
+                                <strong className="font-mono-tabular text-slate-800">
+                                  {formatTanggalId(slot.targetMinDate)}
+                                </strong>
+                              </>
+                            )}
+                          </div>
+                        )}
+                        {(slot.kondisiAccu || slot.merkAccu) && (
+                          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                            {slot.kondisiAccu && (
+                              <span
+                                className={`px-1.5 py-0.5 rounded border text-[11px] font-semibold ${
+                                  slot.kondisiAccu === 'Baru'
+                                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                    : 'bg-amber-50 text-amber-800 border-amber-200'
+                                }`}
+                              >
+                                {slot.kondisiAccu}
+                              </span>
+                            )}
+                            {slot.merkAccu && (
+                              <span className="text-[11px] text-slate-600 truncate">
+                                {slot.merkAccu}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                        {slot.prematureOnCurrent && (
+                          <div className="text-[11px] font-semibold text-red-700 pt-0.5">
+                            Kendala: Ganti &lt; 12 Bln (
+                            {slot.prematureOnCurrent.elapsedMonths} bln dari{' '}
+                            {formatTanggalId(slot.prematureOnCurrent.prevDate)})
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
 
-              {looksLikeMeterScale && (
-                <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900">
-                  Nilai KM tercatat di atas 5 juta kemungkinan terbaca dalam
-                  satuan <strong>meter</strong> dari GPS (contoh:{' '}
-                  <span className="font-mono-tabular">90.582.537</span> = sekitar{' '}
-                  <span className="font-mono-tabular">90.583 km</span>). Silakan
-                  perbaiki angka <strong>Update Odometer</strong> di atas dan
-                  edit <strong>KM Saat Servis</strong> pada riwayat ganti
-                  terakhir di bawah.
-                </div>
-              )}
+              {!ev.accuSummary &&
+                (ev.jatuhTempoTanggal ||
+                  targetKm !== null ||
+                  ev.estimasiJatuhTempoKmTanggal) && (
+                  <div className="text-xs text-slate-600 flex flex-col gap-1">
+                    {ev.jatuhTempoTanggal && (
+                      <span>
+                        Jatuh tempo bulan:{' '}
+                        <strong className="font-mono-tabular text-slate-800">
+                          {formatTanggalId(ev.jatuhTempoTanggal)}
+                        </strong>
+                      </span>
+                    )}
+                    {(targetKm !== null || ev.estimasiJatuhTempoKmTanggal) && (
+                      <span>
+                        Jatuh tempo KM:{' '}
+                        {targetKm !== null && (
+                          <strong className="font-mono-tabular text-slate-800">
+                            {formatKm(targetKm)}
+                          </strong>
+                        )}
+                        {sisaKm !== null && (
+                          <span
+                            className={`ml-1 font-mono-tabular ${
+                              sisaKm <= 0
+                                ? 'text-red-700 font-semibold'
+                                : 'text-slate-600'
+                            }`}
+                          >
+                            (
+                            {sisaKm > 0
+                              ? `sisa ${sisaKm.toLocaleString('id-ID')} km`
+                              : sisaKm === 0
+                                ? 'tepat di batas KM'
+                                : `lewat ${Math.abs(sisaKm).toLocaleString('id-ID')} km`}
+                            )
+                          </span>
+                        )}
+                        {ev.estimasiJatuhTempoKmTanggal && (
+                          <span className="text-slate-500">
+                            {' '}
+                            · perkiraan tgl capai KM:{' '}
+                            <strong className="font-mono-tabular text-slate-700">
+                              {formatTanggalId(ev.estimasiJatuhTempoKmTanggal)}
+                            </strong>
+                          </span>
+                        )}
+                      </span>
+                    )}
+                  </div>
+                )}
 
               {ev.cekTanggalGanti && (
                 <div className="text-xs font-semibold text-red-700">
@@ -1373,21 +1554,33 @@ export function UnitDetailView({
                   <div className="text-xs font-semibold text-slate-800">
                     Ubah Interval Khusus Unit ({ev.serviceType.nama})
                   </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <input
-                      type="number"
-                      min="1"
-                      value={overrideKm}
-                      onChange={(e) => setOverrideKm(e.target.value)}
-                      placeholder={`Bawaan: ${ev.serviceType.intervalKm ?? '-'}`}
-                      className="min-h-[38px] px-2.5 py-1 text-xs font-mono-tabular border border-slate-300 rounded bg-white"
-                    />
+                  <div
+                    className={`grid gap-2 ${
+                      isAccuService(ev.serviceType)
+                        ? 'grid-cols-1'
+                        : 'grid-cols-2'
+                    }`}
+                  >
+                    {!isAccuService(ev.serviceType) && (
+                      <input
+                        type="number"
+                        min="1"
+                        value={overrideKm}
+                        onChange={(e) => setOverrideKm(e.target.value)}
+                        placeholder={`Bawaan: ${ev.serviceType.intervalKm ?? '-'}`}
+                        className="min-h-[38px] px-2.5 py-1 text-xs font-mono-tabular border border-slate-300 rounded bg-white"
+                      />
+                    )}
                     <input
                       type="number"
                       min="1"
                       value={overrideBulan}
                       onChange={(e) => setOverrideBulan(e.target.value)}
-                      placeholder={`Bln bawaan: ${ev.serviceType.intervalBulan ?? '-'}`}
+                      placeholder={`${
+                        isAccuService(ev.serviceType)
+                          ? 'Batas minimal bln bawaan'
+                          : 'Bln bawaan'
+                      }: ${ev.serviceType.intervalBulan ?? '-'}`}
                       className="min-h-[38px] px-2.5 py-1 text-xs font-mono-tabular border border-slate-300 rounded bg-white"
                     />
                   </div>
@@ -1578,6 +1771,33 @@ export function UnitDetailView({
                           Filter Solar: {log.filterSolarDiganti.join(', ')}
                         </span>
                       )}
+                    {log.merkCairan && (
+                      <span className="text-xs font-semibold px-2 py-0.5 rounded border bg-sky-50 text-sky-800 border-sky-200">
+                        Merk: {log.merkCairan}
+                      </span>
+                    )}
+                    {(log.posisiAccu || log.qtyAccu) && (
+                      <span className="text-xs font-semibold px-2 py-0.5 rounded border bg-slate-100 text-slate-800 border-slate-200">
+                        {log.posisiAccu || 'Accu'}
+                        {log.qtyAccu ? ` (${log.qtyAccu} pcs)` : ''}
+                      </span>
+                    )}
+                    {log.kondisiAccu && (
+                      <span
+                        className={`text-xs font-semibold px-2 py-0.5 rounded border ${
+                          log.kondisiAccu === 'Baru'
+                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                            : 'bg-amber-50 text-amber-800 border-amber-200'
+                        }`}
+                      >
+                        Accu {log.kondisiAccu}
+                      </span>
+                    )}
+                    {log.merkAccu && (
+                      <span className="text-xs font-medium px-2 py-0.5 rounded border bg-slate-50 text-slate-700 border-slate-200">
+                        {log.merkAccu}
+                      </span>
+                    )}
                     {log.jumlahLiter !== null &&
                       log.jumlahLiter !== undefined && (
                         <span className="text-xs font-mono-tabular text-slate-700">

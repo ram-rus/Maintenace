@@ -31,6 +31,7 @@ import {
   getAllAvailableUnitTypes,
   getFilterComponentHistory,
   getUnitFilterSolarList,
+  isAccuService,
   isCoolantService,
   isOliMesinService,
   sortEvaluationsForPriorityList,
@@ -44,6 +45,12 @@ const CORE_STATUS_ORDER: ServiceStatusCode[] = [
   'Waspada',
   'Aman',
   'Cek Data',
+  'Belum Diisi',
+];
+
+const ACCU_STATUS_ORDER: ServiceStatusCode[] = [
+  'Kendala < 12 Bln',
+  'Aman',
   'Belum Diisi',
 ];
 
@@ -93,6 +100,7 @@ export function DashboardView({
   );
   const [onlyDoubleOverdue, setOnlyDoubleOverdue] = useState(false);
   const [onlyCurigaBocor, setOnlyCurigaBocor] = useState(false);
+  const [onlyAccuPremature, setOnlyAccuPremature] = useState(false);
   const [focusedServiceId, setFocusedServiceId] = useState<string | 'SEMUA'>(
     'SEMUA'
   );
@@ -162,6 +170,16 @@ export function DashboardView({
     });
     return count;
   }, [leakByUnitId]);
+
+  const accuPrematureUnitIds = useMemo(() => {
+    const accuSvc = serviceTypes.find(isAccuService);
+    if (!accuSvc) return new Set<string>();
+    return new Set(
+      (evaluationsByService.get(accuSvc.id) || [])
+        .filter((e) => e.accuSummary?.hasCurrentPremature)
+        .map((e) => e.unit.id)
+    );
+  }, [evaluationsByService, serviceTypes]);
 
   const latestNonGantiByUnitAndService = useMemo(() => {
     const map = new Map<string, ServiceLog>();
@@ -258,6 +276,7 @@ export function DashboardView({
   ) => {
     setOnlyDoubleOverdue(false);
     setOnlyCurigaBocor(false);
+    setOnlyAccuPremature(false);
     setFocusedServiceId(serviceType.id);
     setFilterStatus(status);
     const el = document.getElementById(`priority-section-${serviceType.id}`);
@@ -273,6 +292,7 @@ export function DashboardView({
         setFilterStatus('SEMUA');
         setFocusedServiceId('SEMUA');
         setOnlyCurigaBocor(false);
+        setOnlyAccuPremature(false);
       }
       return next;
     });
@@ -412,6 +432,7 @@ export function DashboardView({
     filterStatus !== 'SEMUA' ||
     onlyDoubleOverdue ||
     onlyCurigaBocor ||
+    onlyAccuPremature ||
     focusedServiceId !== 'SEMUA';
 
   const resetFilters = () => {
@@ -420,6 +441,7 @@ export function DashboardView({
     setFilterStatus('SEMUA');
     setOnlyDoubleOverdue(false);
     setOnlyCurigaBocor(false);
+    setOnlyAccuPremature(false);
     setFocusedServiceId('SEMUA');
   };
 
@@ -524,6 +546,18 @@ export function DashboardView({
                 {recentSavedService.log.jumlahLiter !== null &&
                   recentSavedService.log.jumlahLiter !== undefined &&
                   ` · ${recentSavedService.log.jumlahLiter} L`}
+                {recentSavedService.log.merkCairan &&
+                  ` · Merk: ${recentSavedService.log.merkCairan}`}
+                {recentSavedService.log.posisiAccu &&
+                  ` · ${recentSavedService.log.posisiAccu}${
+                    recentSavedService.log.qtyAccu
+                      ? ` (${recentSavedService.log.qtyAccu} pcs)`
+                      : ''
+                  }`}
+                {recentSavedService.log.kondisiAccu &&
+                  ` · Accu ${recentSavedService.log.kondisiAccu}`}
+                {recentSavedService.log.merkAccu &&
+                  ` · ${recentSavedService.log.merkAccu}`}
                 {recentSavedService.log.filterOliDiganti &&
                   ' · Filter Oli diganti'}
                 {recentSavedService.log.filterSolarDiganti &&
@@ -600,6 +634,7 @@ export function DashboardView({
                 focusedServiceId,
                 onlyDoubleOverdue,
                 onlyCurigaBocor,
+                onlyAccuPremature,
                 unitAktifMode: 'aktif',
               })
             }
@@ -629,6 +664,7 @@ export function DashboardView({
       >
         {serviceTypes.map((st) => {
           const evals = evaluationsByService.get(st.id) || [];
+          const isAccu = isAccuService(st);
           const counts: Record<ServiceStatusCode, number> = {
             'Lewat Jadwal': 0,
             Segera: 0,
@@ -637,18 +673,34 @@ export function DashboardView({
             'Belum Diisi': 0,
             'Air Biasa': 0,
             'Cek Data': 0,
+            'Kendala < 12 Bln': 0,
           };
           evals.forEach((ev) => {
             counts[ev.status]++;
           });
           const hasAirBiasa = isCoolantService(st);
           const airBiasaMeta = STATUS_META['Air Biasa'];
+          const awetAccuCount = isAccu
+            ? evals.filter(
+                (ev) =>
+                  ev.status === 'Aman' &&
+                  ev.accuSummary?.slots.some(
+                    (slot) =>
+                      slot.elapsedMonths !== null &&
+                      slot.elapsedMonths >= (ev.intervalBulanDipakai ?? 12) &&
+                      !slot.prematureOnCurrent
+                  )
+              ).length
+            : 0;
 
           const totalForBar = evals.length || 1;
           const pctAman = (counts.Aman / totalForBar) * 100;
           const pctWarn =
             ((counts.Waspada + counts.Segera) / totalForBar) * 100;
-          const pctOverdue = (counts['Lewat Jadwal'] / totalForBar) * 100;
+          const pctOverdue =
+            ((isAccu ? counts['Kendala < 12 Bln'] : counts['Lewat Jadwal']) /
+              totalForBar) *
+            100;
           const pctOther = Math.max(0, 100 - pctAman - pctWarn - pctOverdue);
 
           return (
@@ -662,10 +714,19 @@ export function DashboardView({
                     {st.nama}
                   </h2>
                   <p className="text-[11px] text-[#64748b] font-mono-tabular mt-0.5 truncate">
-                    {st.intervalKm
-                      ? `${st.intervalKm.toLocaleString('id-ID')} km`
-                      : 'Tanpa batas KM'}{' '}
-                    / {st.intervalBulan ? `${st.intervalBulan} bln` : '-'}
+                    {isAccuService(st) ? (
+                      <>
+                        Batas minimal: {st.intervalBulan ?? 12} bln · Tanpa
+                        batas KM
+                      </>
+                    ) : (
+                      <>
+                        {st.intervalKm
+                          ? `${st.intervalKm.toLocaleString('id-ID')} km`
+                          : 'Tanpa batas KM'}{' '}
+                        / {st.intervalBulan ? `${st.intervalBulan} bln` : '-'}
+                      </>
+                    )}
                   </p>
                 </div>
                 <button
@@ -715,41 +776,77 @@ export function DashboardView({
                 )}
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
-                {CORE_STATUS_ORDER.map((statusCode) => {
-                  const meta = STATUS_META[statusCode];
-                  const count = counts[statusCode];
-                  return (
-                    <button
-                      key={statusCode}
-                      type="button"
-                      onClick={() => handleSummaryCardClick(st, statusCode)}
-                      className={`min-h-[52px] text-left px-2.5 py-2 rounded-lg border transition-colors ${meta.cardClass}`}
-                    >
-                      <div className="text-base font-bold font-mono-tabular leading-none">
-                        {count}
-                      </div>
-                      <div className="text-[11px] font-medium mt-1 truncate">
-                        {meta.label}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
+              {isAccu ? (
+                <>
+                  <div className="grid grid-cols-1 gap-2">
+                    {ACCU_STATUS_ORDER.map((statusCode) => {
+                      const meta = STATUS_META[statusCode];
+                      const count = counts[statusCode];
+                      return (
+                        <button
+                          key={statusCode}
+                          type="button"
+                          onClick={() => handleSummaryCardClick(st, statusCode)}
+                          className={`min-h-[46px] flex items-center justify-between gap-2 px-3 py-2 rounded-lg border text-left transition-colors ${meta.cardClass}`}
+                        >
+                          <span className="text-[11px] font-semibold">
+                            {meta.label}
+                          </span>
+                          <span className="text-base font-bold font-mono-tabular leading-none">
+                            {count}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="w-full min-h-[40px] flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50/60 text-emerald-900 mt-auto">
+                    <span className="text-[11px] font-semibold">
+                      Awet (&ge; 12 bln, bagus)
+                    </span>
+                    <span className="text-sm font-bold font-mono-tabular">
+                      {awetAccuCount}
+                    </span>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="grid grid-cols-2 gap-2">
+                    {CORE_STATUS_ORDER.map((statusCode) => {
+                      const meta = STATUS_META[statusCode];
+                      const count = counts[statusCode];
+                      return (
+                        <button
+                          key={statusCode}
+                          type="button"
+                          onClick={() => handleSummaryCardClick(st, statusCode)}
+                          className={`min-h-[52px] text-left px-2.5 py-2 rounded-lg border transition-colors ${meta.cardClass}`}
+                        >
+                          <div className="text-base font-bold font-mono-tabular leading-none">
+                            {count}
+                          </div>
+                          <div className="text-[11px] font-medium mt-1 truncate">
+                            {meta.label}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
 
-              {hasAirBiasa && (
-                <button
-                  type="button"
-                  onClick={() => handleSummaryCardClick(st, 'Air Biasa')}
-                  className={`w-full min-h-[40px] flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg border text-left transition-colors mt-auto ${airBiasaMeta.cardClass}`}
-                >
-                  <span className="text-[11px] font-semibold">
-                    {airBiasaMeta.label}
-                  </span>
-                  <span className="text-sm font-bold font-mono-tabular">
-                    {counts['Air Biasa']}
-                  </span>
-                </button>
+                  {hasAirBiasa && (
+                    <button
+                      type="button"
+                      onClick={() => handleSummaryCardClick(st, 'Air Biasa')}
+                      className={`w-full min-h-[40px] flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg border text-left transition-colors mt-auto ${airBiasaMeta.cardClass}`}
+                    >
+                      <span className="text-[11px] font-semibold">
+                        {airBiasaMeta.label}
+                      </span>
+                      <span className="text-sm font-bold font-mono-tabular">
+                        {counts['Air Biasa']}
+                      </span>
+                    </button>
+                  )}
+                </>
               )}
             </div>
           );
@@ -798,8 +895,9 @@ export function DashboardView({
               onClick={() => {
                 setOnlyCurigaBocor((prev) => !prev);
                 setOnlyDoubleOverdue(false);
+                setOnlyAccuPremature(false);
               }}
-              className={`w-full flex-1 min-h-[76px] flex items-center justify-between gap-3 p-3.5 rounded-lg border text-left transition-colors ${
+              className={`w-full flex-1 min-h-[68px] flex items-center justify-between gap-3 p-3 rounded-lg border text-left transition-colors ${
                 onlyCurigaBocor
                   ? 'bg-amber-700 text-white border-amber-800'
                   : 'bg-amber-50/80 hover:bg-amber-100/80 text-amber-900 border-amber-300'
@@ -823,6 +921,47 @@ export function DashboardView({
               </div>
               <div className="text-xl font-bold font-mono-tabular shrink-0">
                 {curigaBocorCount}
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                const accuSvc = serviceTypes.find(isAccuService);
+                setOnlyAccuPremature((prev) => {
+                  const next = !prev;
+                  if (next) {
+                    setFilterStatus('SEMUA');
+                    setOnlyDoubleOverdue(false);
+                    setOnlyCurigaBocor(false);
+                    if (accuSvc) setFocusedServiceId(accuSvc.id);
+                  }
+                  return next;
+                });
+              }}
+              className={`w-full flex-1 min-h-[68px] flex items-center justify-between gap-3 p-3 rounded-lg border text-left transition-colors ${
+                onlyAccuPremature
+                  ? 'bg-red-800 text-white border-red-900'
+                  : 'bg-red-50/80 hover:bg-red-100/80 text-red-900 border-red-200'
+              }`}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <div className="truncate">
+                  <div className="text-xs font-bold truncate">
+                    Accu Ganti &lt; 12 Bln
+                  </div>
+                  <div
+                    className={`text-[11px] truncate ${
+                      onlyAccuPremature ? 'text-red-100' : 'text-red-800'
+                    }`}
+                  >
+                    Indikasi kendala kelistrikan / alternator
+                  </div>
+                </div>
+              </div>
+              <div className="text-xl font-bold font-mono-tabular shrink-0">
+                {accuPrematureUnitIds.size}
               </div>
             </button>
           </div>
@@ -901,6 +1040,7 @@ export function DashboardView({
           >
             <option value="SEMUA">Semua Status</option>
             <option value="Lewat Jadwal">Lewat Jadwal</option>
+            <option value="Kendala < 12 Bln">Kendala &lt; 12 Bln</option>
             <option value="Segera">Segera</option>
             <option value="Waspada">Waspada</option>
             <option value="Aman">Aman</option>
@@ -966,6 +1106,11 @@ export function DashboardView({
               {onlyCurigaBocor && (
                 <strong className="text-amber-800">Curiga Bocor</strong>
               )}
+              {onlyAccuPremature && (
+                <strong className="text-red-800">
+                  Accu Ganti &lt; 12 Bln
+                </strong>
+              )}
               {filterStatus !== 'SEMUA' && (
                 <strong className="text-[#0f172a]">{filterStatus}</strong>
               )}
@@ -1010,6 +1155,9 @@ export function DashboardView({
             if (onlyCurigaBocor) {
               const leak = leakByUnitId.get(ev.unit.id);
               if (!leak?.isCurigaBocor) return false;
+            }
+            if (onlyAccuPremature && !accuPrematureUnitIds.has(ev.unit.id)) {
+              return false;
             }
             return true;
           });
@@ -1121,6 +1269,21 @@ export function DashboardView({
                               <td className="py-3 px-3">
                                 <div className="flex flex-col items-start gap-1">
                                   <StatusBadge status={ev.status} />
+                                  {ev.accuSummary?.hasCurrentPremature &&
+                                    ev.accuSummary.latestPrematureEvent && (
+                                      <span className="text-[11px] font-medium text-red-700">
+                                        {
+                                          ev.accuSummary.latestPrematureEvent
+                                            .slotLabel
+                                        }
+                                        : ganti di{' '}
+                                        {
+                                          ev.accuSummary.latestPrematureEvent
+                                            .elapsedMonths
+                                        }{' '}
+                                        bln
+                                      </span>
+                                    )}
                                   {ev.cekTanggalGanti && (
                                     <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-700">
                                       <AlertCircle className="w-3 h-3" />
@@ -1130,7 +1293,43 @@ export function DashboardView({
                                 </div>
                               </td>
                               <td className="py-3 px-3 text-right font-mono-tabular">
-                                {ev.pctTerpakai !== null ? (
+                                {ev.accuSummary ? (
+                                  ev.accuSummary.dominantSlot?.elapsedMonths !==
+                                    null &&
+                                  ev.accuSummary.dominantSlot?.elapsedMonths !==
+                                    undefined ? (
+                                    <div>
+                                      <span className="font-bold text-slate-900">
+                                        {
+                                          ev.accuSummary.dominantSlot
+                                            .elapsedMonths
+                                        }{' '}
+                                        bln
+                                      </span>
+                                      <div
+                                        className={`text-[11px] font-medium ${
+                                          ev.accuSummary.hasCurrentPremature
+                                            ? 'text-red-700'
+                                            : ev.accuSummary.dominantSlot
+                                                  .elapsedMonths >=
+                                                (ev.intervalBulanDipakai ?? 12)
+                                              ? 'text-emerald-700'
+                                              : 'text-slate-500'
+                                        }`}
+                                      >
+                                        {ev.accuSummary.hasCurrentPremature
+                                          ? 'Ganti < 12 bln'
+                                          : ev.accuSummary.dominantSlot
+                                                .elapsedMonths >=
+                                              (ev.intervalBulanDipakai ?? 12)
+                                            ? 'Awet >= 12 bln'
+                                            : `Min. ${ev.intervalBulanDipakai ?? 12} bln`}
+                                      </div>
+                                    </div>
+                                  ) : (
+                                    <span className="text-slate-400">-</span>
+                                  )
+                                ) : ev.pctTerpakai !== null ? (
                                   <div>
                                     <span className="font-bold text-slate-900">
                                       {ev.pctTerpakai.toFixed(0)}%
@@ -1148,7 +1347,29 @@ export function DashboardView({
                                 )}
                               </td>
                               <td className="py-3 px-3 text-xs font-medium text-slate-700">
-                                {ev.pemicu || '-'}
+                                {ev.accuSummary ? (
+                                  ev.accuSummary.hasCurrentPremature ? (
+                                    <span className="text-red-700 font-semibold">
+                                      Kendala Kelistrikan
+                                    </span>
+                                  ) : ev.accuSummary.dominantSlot
+                                      ?.elapsedMonths !== null &&
+                                    ev.accuSummary.dominantSlot
+                                      ?.elapsedMonths !== undefined ? (
+                                    ev.accuSummary.dominantSlot.elapsedMonths >=
+                                    (ev.intervalBulanDipakai ?? 12) ? (
+                                      <span className="text-emerald-700 font-semibold">
+                                        Awet · Bagus
+                                      </span>
+                                    ) : (
+                                      'Masa Pantau'
+                                    )
+                                  ) : (
+                                    '-'
+                                  )
+                                ) : (
+                                  ev.pemicu || '-'
+                                )}
                               </td>
                               <td className="py-3 px-3 text-right font-mono-tabular text-slate-700">
                                 {ev.unit.odometerBerfungsi
@@ -1237,7 +1458,41 @@ export function DashboardView({
 
                                   return (
                                     <div>
-                                      {ev.lastGantiLog ? (
+                                      {ev.accuSummary ? (
+                                        <div className="space-y-0.5">
+                                          {ev.accuSummary.slots.map((slot) => (
+                                            <div
+                                              key={slot.slotNumber}
+                                              className="text-[11px]"
+                                            >
+                                              <span className="font-semibold text-slate-800">
+                                                {slot.slotLabel}:
+                                              </span>{' '}
+                                              {slot.lastDate ? (
+                                                <span className="font-mono-tabular text-slate-700">
+                                                  {formatTanggalId(slot.lastDate)}
+                                                  {slot.kondisiAccu
+                                                    ? ` (${slot.kondisiAccu})`
+                                                    : ''}
+                                                </span>
+                                              ) : (
+                                                <span className="text-slate-400">
+                                                  Belum tercatat
+                                                </span>
+                                              )}
+                                            </div>
+                                          ))}
+                                          {ev.accuSummary.dominantSlot
+                                            ?.merkAccu && (
+                                            <div className="text-[11px] text-slate-500 truncate max-w-[200px]">
+                                              {
+                                                ev.accuSummary.dominantSlot
+                                                  .merkAccu
+                                              }
+                                            </div>
+                                          )}
+                                        </div>
+                                      ) : ev.lastGantiLog ? (
                                         <>
                                           <div className="font-medium text-slate-800">
                                             {formatTanggalId(
@@ -1249,6 +1504,11 @@ export function DashboardView({
                                               ev.lastGantiLog.kmSaatServis
                                             )}
                                           </div>
+                                          {ev.lastGantiLog.merkCairan && (
+                                            <div className="text-[11px] text-sky-700">
+                                              Merk: {ev.lastGantiLog.merkCairan}
+                                            </div>
+                                          )}
                                         </>
                                       ) : (
                                         <span className="text-slate-400">
@@ -1380,8 +1640,26 @@ export function DashboardView({
                             <StatusBadge status={ev.status} compact />
                           </div>
 
-                          {(ev.cekTanggalGanti || leak?.isCurigaBocor) && (
+                          {(ev.cekTanggalGanti ||
+                            leak?.isCurigaBocor ||
+                            ev.accuSummary?.hasCurrentPremature) && (
                             <div className="flex flex-wrap gap-2 text-xs">
+                              {ev.accuSummary?.hasCurrentPremature &&
+                                ev.accuSummary.latestPrematureEvent && (
+                                  <span className="inline-flex items-center gap-1 font-semibold text-red-700">
+                                    <AlertCircle className="w-3.5 h-3.5" />
+                                    {
+                                      ev.accuSummary.latestPrematureEvent
+                                        .slotLabel
+                                    }{' '}
+                                    diganti di{' '}
+                                    {
+                                      ev.accuSummary.latestPrematureEvent
+                                        .elapsedMonths
+                                    }{' '}
+                                    bln (cek kelistrikan)
+                                  </span>
+                                )}
                               {ev.cekTanggalGanti && (
                                 <span className="inline-flex items-center gap-1 font-semibold text-red-700">
                                   <AlertCircle className="w-3.5 h-3.5" />
@@ -1399,13 +1677,53 @@ export function DashboardView({
 
                           <div className="grid grid-cols-3 gap-2 text-xs bg-[#f2f4f6] rounded-lg p-2.5">
                             <div>
-                              <div className="text-[#64748b]">Terpakai</div>
-                              <div className="font-mono-tabular font-bold text-[#0f172a]">
-                                {ev.pctTerpakai !== null
-                                  ? `${ev.pctTerpakai.toFixed(0)}%`
-                                  : '-'}
-                                {ev.pemicu ? ` (${ev.pemicu})` : ''}
+                              <div className="text-[#64748b]">
+                                {ev.accuSummary ? 'Umur Accu' : 'Terpakai'}
                               </div>
+                              {ev.accuSummary ? (
+                                <div className="font-mono-tabular font-bold text-[#0f172a]">
+                                  {ev.accuSummary.dominantSlot?.elapsedMonths !==
+                                    null &&
+                                  ev.accuSummary.dominantSlot?.elapsedMonths !==
+                                    undefined ? (
+                                    <>
+                                      {
+                                        ev.accuSummary.dominantSlot
+                                          .elapsedMonths
+                                      }{' '}
+                                      bln
+                                      <div
+                                        className={`text-[11px] font-medium ${
+                                          ev.accuSummary.hasCurrentPremature
+                                            ? 'text-red-700'
+                                            : ev.accuSummary.dominantSlot
+                                                  .elapsedMonths >=
+                                                (ev.intervalBulanDipakai ?? 12)
+                                              ? 'text-emerald-700'
+                                              : 'text-slate-500'
+                                        }`}
+                                      >
+                                        {ev.accuSummary.hasCurrentPremature
+                                          ? 'Ganti < 12 bln'
+                                          : ev.accuSummary.dominantSlot
+                                                .elapsedMonths >=
+                                              (ev.intervalBulanDipakai ?? 12)
+                                            ? 'Awet >= 12 bln'
+                                            : 'Pantau'}
+                                      </div>
+                                    </>
+                                  ) : (
+                                    '-'
+                                  )}
+                                </div>
+                              ) : (
+                                <div className="font-mono-tabular font-bold text-[#0f172a]">
+                                  {ev.pctTerpakai !== null
+                                    ? `${ev.pctTerpakai.toFixed(0)}%`
+                                    : '-'}
+                                  {ev.pemicu ? ` (${ev.pemicu})` : ''}
+                                </div>
+                              )}
                             </div>
                             <div>
                               <div className="text-[#64748b]">KM Kini</div>
@@ -1417,11 +1735,30 @@ export function DashboardView({
                             </div>
                             <div>
                               <div className="text-[#64748b]">Ganti Akhir</div>
-                              <div className="font-medium text-[#0f172a] truncate">
-                                {ev.lastGantiLog
-                                  ? formatTanggalId(ev.lastGantiLog.tanggal)
-                                  : '-'}
-                              </div>
+                              {ev.accuSummary ? (
+                                <div className="space-y-0.5 text-[11px]">
+                                  {ev.accuSummary.slots.map((slot) => (
+                                    <div
+                                      key={slot.slotNumber}
+                                      className="font-medium text-[#0f172a] truncate"
+                                    >
+                                      A{slot.slotNumber}:{' '}
+                                      {slot.lastDate
+                                        ? formatTanggalId(slot.lastDate)
+                                        : '-'}
+                                      {slot.kondisiAccu
+                                        ? ` (${slot.kondisiAccu})`
+                                        : ''}
+                                    </div>
+                                  ))}
+                                </div>
+                              ) : (
+                                <div className="font-medium text-[#0f172a] truncate">
+                                  {ev.lastGantiLog
+                                    ? formatTanggalId(ev.lastGantiLog.tanggal)
+                                    : '-'}
+                                </div>
+                              )}
                               {(() => {
                                 const recentOther =
                                   latestNonGantiByUnitAndService.get(

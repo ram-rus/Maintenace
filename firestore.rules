@@ -102,7 +102,7 @@ service cloud.firestore {
           'noPol', 'sopir', 'tipe', 'merkType', 'tahun', 'aktif',
           'odometerBerfungsi', 'jenisCairan', 'bilasRadiatorIntervalBulan',
           'bilasRadiatorTerakhir', 'customIntervals', 'rata2KmPerHari', 'currentKm', 'currentKmDate',
-          'filterSolarList', 'filterOliIntervalOli',
+          'filterSolarList', 'filterOliIntervalOli', 'accuCount',
           'isDeleted', 'deletedAt', 'deletedBy', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy'
         ])
         && isNonEmptyString(data.noPol, 24)
@@ -122,6 +122,7 @@ service cloud.firestore {
         && isOptionalString(data, 'currentKmDate', 20)
         && (!( 'filterSolarList' in data ) || data.filterSolarList == null || (data.filterSolarList is list && data.filterSolarList.size() <= 3 && data.filterSolarList.hasOnly(['Atas', 'Bawah 1', 'Bawah 2'])))
         && (!( 'filterOliIntervalOli' in data ) || data.filterOliIntervalOli == null || data.filterOliIntervalOli in [1, 2])
+        && (!( 'accuCount' in data ) || data.accuCount == null || data.accuCount in [1, 2])
         && data.isDeleted is bool
         && isOptionalString(data, 'deletedAt', 64)
         && isOptionalString(data, 'deletedBy', 200)
@@ -159,6 +160,7 @@ service cloud.firestore {
           'unitId', 'noPol', 'serviceTypeId', 'serviceTypeName', 'tanggal',
           'kmSaatServis', 'jenisKegiatan', 'itemDitambahkan', 'jumlahLiter',
           'filterOliDiganti', 'filterSolarDiganti', 'kondisiTemuan',
+          'merkCairan', 'merkAccu', 'kondisiAccu', 'posisiAccu', 'qtyAccu',
           'catatan', 'dicatatOleh', 'isDeleted', 'deletedAt', 'deletedBy',
           'createdAt', 'updatedAt'
         ])
@@ -174,6 +176,11 @@ service cloud.firestore {
         && (!( 'filterOliDiganti' in data ) || data.filterOliDiganti == null || data.filterOliDiganti is bool)
         && (!( 'filterSolarDiganti' in data ) || data.filterSolarDiganti == null || (data.filterSolarDiganti is list && data.filterSolarDiganti.size() <= 3 && data.filterSolarDiganti.hasOnly(['Atas', 'Bawah 1', 'Bawah 2'])))
         && (!( 'kondisiTemuan' in data ) || data.kondisiTemuan == null || data.kondisiTemuan in ['Baik', 'Mulai Kotor', 'Harus Ganti'])
+        && isOptionalString(data, 'merkCairan', 80)
+        && isOptionalString(data, 'merkAccu', 120)
+        && (!( 'kondisiAccu' in data ) || data.kondisiAccu == null || data.kondisiAccu in ['Baru', 'Bekas'])
+        && (!( 'posisiAccu' in data ) || data.posisiAccu == null || data.posisiAccu in ['Accu 1', 'Accu 2', 'Keduanya'])
+        && (!( 'qtyAccu' in data ) || data.qtyAccu == null || data.qtyAccu in [1, 2])
         && isOptionalString(data, 'catatan', 500)
         && isNonEmptyString(data.dicatatOleh, 200)
         && data.isDeleted is bool

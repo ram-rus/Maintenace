@@ -129,6 +129,11 @@
           "enum": [1, 2],
           "description": "Interval pergantian filter oli terhadap pergantian oli mesin (1x atau 2x ganti oli)."
         },
+        "accuCount": {
+          "type": "integer",
+          "enum": [1, 2],
+          "description": "Jumlah accu terpasang pada unit (2 untuk NS70/N120, 1 untuk N100/NS40)."
+        },
         "isDeleted": {
           "type": "boolean",
           "description": "Penanda soft delete."
@@ -269,6 +274,31 @@
           "type": "string",
           "enum": ["Baik", "Mulai Kotor", "Harus Ganti"],
           "description": "Kondisi temuan saat pemeriksaan/pembersihan komponen (misal Filter Udara)."
+        },
+        "merkCairan": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Merk cairan coolant yang dipakai saat ganti/tambah coolant."
+        },
+        "merkAccu": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Merk/tipe accu yang dipasang atau dicek."
+        },
+        "kondisiAccu": {
+          "type": "string",
+          "enum": ["Baru", "Bekas"],
+          "description": "Kondisi accu yang dipasang."
+        },
+        "posisiAccu": {
+          "type": "string",
+          "enum": ["Accu 1", "Accu 2", "Keduanya"],
+          "description": "Slot accu yang diganti (Accu 1, Accu 2, atau Keduanya)."
+        },
+        "qtyAccu": {
+          "type": "integer",
+          "enum": [1, 2],
+          "description": "Jumlah unit accu yang diganti pada catatan ini (1 atau 2 pcs)."
         },
         "catatan": {
           "type": "string",

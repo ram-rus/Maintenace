@@ -27,6 +27,8 @@ export const FILTER_SOLAR_OPTIONS: FilterSolarItem[] = [
 ];
 
 export type KondisiTemuan = 'Baik' | 'Mulai Kotor' | 'Harus Ganti';
+export type KondisiAccu = 'Baru' | 'Bekas';
+export type PosisiAccu = 'Accu 1' | 'Accu 2' | 'Keduanya';
 
 export interface FleetUnit {
   id: string;
@@ -46,6 +48,7 @@ export interface FleetUnit {
   currentKmDate?: string | null; // YYYY-MM-DD
   filterSolarList?: FilterSolarItem[] | null;
   filterOliIntervalOli?: 1 | 2 | null;
+  accuCount?: 1 | 2 | null;
   isDeleted: boolean;
   deletedAt?: string | null;
   deletedBy?: string | null;
@@ -89,6 +92,11 @@ export interface ServiceLog {
   filterOliDiganti?: boolean | null;
   filterSolarDiganti?: FilterSolarItem[] | null;
   kondisiTemuan?: KondisiTemuan | null;
+  merkCairan?: string | null;
+  merkAccu?: string | null;
+  kondisiAccu?: KondisiAccu | null;
+  posisiAccu?: PosisiAccu | null;
+  qtyAccu?: 1 | 2 | null;
   catatan: string;
   dicatatOleh: string;
   isDeleted: boolean;
@@ -145,7 +153,8 @@ export type ServiceStatusCode =
   | 'Aman'
   | 'Belum Diisi'
   | 'Air Biasa'
-  | 'Cek Data';
+  | 'Cek Data'
+  | 'Kendala < 12 Bln';
 
 export type PemicuType = 'KM' | 'Tanggal' | null;
 
@@ -155,6 +164,41 @@ export interface BilasRadiatorStatus {
   jatuhTempoTanggal: string | null;
   pctWaktu: number | null;
   status: 'Lewat Jadwal' | 'Segera' | 'Waspada' | 'Aman' | 'Belum Diisi';
+}
+
+export interface AccuPrematureEvent {
+  slotNumber: 1 | 2;
+  slotLabel: 'Accu 1' | 'Accu 2';
+  prevDate: string;
+  newDate: string;
+  elapsedDays: number;
+  elapsedMonths: number;
+  newLogId: string;
+}
+
+export interface AccuSlotEvaluation {
+  slotNumber: 1 | 2;
+  slotLabel: 'Accu 1' | 'Accu 2';
+  lastLog: ServiceLog | null;
+  lastDate: string | null;
+  targetMinDate: string | null;
+  pctWaktu: number | null;
+  elapsedMonths: number | null;
+  merkAccu: string | null;
+  kondisiAccu: KondisiAccu | null;
+  status: 'Aman' | 'Kendala < 12 Bln' | 'Belum Diisi';
+  prematureOnCurrent: AccuPrematureEvent | null;
+  prematureHistoryCount: number;
+}
+
+export interface AccuSummaryEvaluation {
+  accuCount: 1 | 2;
+  slots: AccuSlotEvaluation[];
+  dominantSlot: AccuSlotEvaluation | null;
+  hasMissingSlot: boolean;
+  hasCurrentPremature: boolean;
+  prematureHistoryCount: number;
+  latestPrematureEvent: AccuPrematureEvent | null;
 }
 
 export interface UnitServiceEvaluation {
@@ -180,6 +224,7 @@ export interface UnitServiceEvaluation {
   avgKmPerDay: number;
   avgKmIsDefault: boolean;
   bilasRadiator?: BilasRadiatorStatus | null;
+  accuSummary?: AccuSummaryEvaluation | null;
 }
 
 export interface LeakAlertInfo {

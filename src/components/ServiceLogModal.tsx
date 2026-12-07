@@ -7,15 +7,22 @@ import {
   FilterSolarItem,
   ItemDitambahkan,
   JenisKegiatan,
+  KondisiAccu,
   KondisiTemuan,
+  PosisiAccu,
   ServiceLog,
 } from '../types/fleet';
 import {
+  addMonthsIso,
+  daysBetweenIso,
+  evaluateUnitAccuSlots,
   formatKm,
   formatTanggalId,
   getFilterComponentHistory,
   getLatestOdometerForUnit,
+  getUnitAccuCount,
   getUnitFilterSolarList,
+  isAccuService,
   isCoolantService,
   isFilterUdaraService,
   isOliMesinService,
@@ -73,6 +80,10 @@ export function ServiceLogModal({
     FilterSolarItem[]
   >([]);
   const [kondisiTemuan, setKondisiTemuan] = useState<KondisiTemuan>('Baik');
+  const [merkCairan, setMerkCairan] = useState('');
+  const [merkAccu, setMerkAccu] = useState('');
+  const [kondisiAccu, setKondisiAccu] = useState<KondisiAccu>('Baru');
+  const [posisiAccu, setPosisiAccu] = useState<PosisiAccu>('Accu 1');
   const [quickFilterUdaraAction, setQuickFilterUdaraAction] =
     useState<QuickFilterUdaraAction>('none');
   const [tanggal, setTanggal] = useState(todayIso());
@@ -85,6 +96,10 @@ export function ServiceLogModal({
 
   const prevOpenRef = useRef(false);
   const prevEditingIdRef = useRef<string | null>(null);
+  const prevInitialUnitIdRef = useRef<string | null | undefined>(undefined);
+  const prevInitialServiceTypeIdRef = useRef<string | null | undefined>(
+    undefined
+  );
   const prevUnitIdRef = useRef<string>('');
   const kmManuallyEditedRef = useRef(false);
   const errorBoxRef = useRef<HTMLDivElement | null>(null);
@@ -93,14 +108,22 @@ export function ServiceLogModal({
     if (!open) {
       prevOpenRef.current = false;
       prevEditingIdRef.current = null;
+      prevInitialUnitIdRef.current = undefined;
+      prevInitialServiceTypeIdRef.current = undefined;
       return;
     }
 
     const editingId = editingLog?.id || null;
     const justOpened = !prevOpenRef.current;
-    const targetChanged = editingId !== prevEditingIdRef.current;
+    const targetChanged =
+      editingId !== prevEditingIdRef.current ||
+      (!editingLog &&
+        (initialUnitId !== prevInitialUnitIdRef.current ||
+          initialServiceTypeId !== prevInitialServiceTypeIdRef.current));
     prevOpenRef.current = true;
     prevEditingIdRef.current = editingId;
+    prevInitialUnitIdRef.current = initialUnitId;
+    prevInitialServiceTypeIdRef.current = initialServiceTypeId;
 
     if (!justOpened && !targetChanged) {
       return;
@@ -125,6 +148,13 @@ export function ServiceLogModal({
           : []
       );
       setKondisiTemuan(editingLog.kondisiTemuan || 'Baik');
+      setMerkCairan(editingLog.merkCairan || '');
+      setMerkAccu(editingLog.merkAccu || '');
+      setKondisiAccu(editingLog.kondisiAccu || 'Baru');
+      setPosisiAccu(
+        editingLog.posisiAccu ||
+          (editingLog.qtyAccu === 2 ? 'Keduanya' : 'Accu 1')
+      );
       setQuickFilterUdaraAction('none');
       setTanggal(editingLog.tanggal);
       setKmStr(
@@ -155,6 +185,10 @@ export function ServiceLogModal({
     setFilterOliDiganti(false);
     setFilterSolarDiganti([]);
     setKondisiTemuan('Baik');
+    setMerkCairan('');
+    setMerkAccu('');
+    setKondisiAccu('Baru');
+    setPosisiAccu('Accu 1');
     setQuickFilterUdaraAction('none');
     setTanggal(todayIso());
     setKmStr(
@@ -190,7 +224,7 @@ export function ServiceLogModal({
 
     const allowed: JenisKegiatan[] = isCoolantService(st)
       ? ['Ganti', 'Tambah', 'Bilas']
-      : isFilterUdaraService(st)
+      : isFilterUdaraService(st) || isAccuService(st)
         ? ['Ganti', 'Cek/Bersihkan']
         : isOliMesinService(st)
           ? ['Ganti', 'Tambah']
@@ -205,6 +239,10 @@ export function ServiceLogModal({
     setFilterOliDiganti(false);
     setFilterSolarDiganti([]);
     setQuickFilterUdaraAction('none');
+    setMerkCairan('');
+    setMerkAccu('');
+    setKondisiAccu('Baru');
+    setPosisiAccu('Accu 1');
   }, [open, editingLog, unitId, serviceTypeId]);
 
   const filteredUnits = useMemo(() => {
@@ -222,19 +260,6 @@ export function ServiceLogModal({
     });
   }, [activeUnits, unitSearch]);
 
-  // Pastikan unitId selalu selaras dengan hasil pencarian unit pada dropdown
-  useEffect(() => {
-    if (!open || editingLog) return;
-    if (filteredUnits.length === 0) return;
-    if (!filteredUnits.some((u) => u.id === unitId)) {
-      const next = filteredUnits[0];
-      prevUnitIdRef.current = next.id;
-      kmManuallyEditedRef.current = false;
-      setUnitId(next.id);
-      setConfirmKmDrop(false);
-    }
-  }, [open, editingLog, filteredUnits, unitId]);
-
   const selectedUnit = useMemo(
     () => activeUnits.find((u) => u.id === unitId) || null,
     [activeUnits, unitId]
@@ -250,11 +275,133 @@ export function ServiceLogModal({
     [serviceTypes]
   );
 
-  const showFilterChecklist = jenisKegiatan === 'Ganti';
-
+  const isSelectedOliMesin = Boolean(
+    selectedService && isOliMesinService(selectedService)
+  );
+  const isSelectedCoolant = Boolean(
+    selectedService && isCoolantService(selectedService)
+  );
   const isSelectedFilterUdara = Boolean(
     selectedService && isFilterUdaraService(selectedService)
   );
+  const isSelectedAccu = Boolean(
+    selectedService && isAccuService(selectedService)
+  );
+
+  // Checklist Filter Solar & Filter Oli hanya untuk Oli Mesin
+  const showFilterChecklist =
+    jenisKegiatan === 'Ganti' && isSelectedOliMesin;
+
+  const savedCoolantBrands = useMemo(() => {
+    const map = new Map<string, string>();
+    serviceLogs.forEach((l) => {
+      if (l.isDeleted || !l.merkCairan) return;
+      const trimmed = l.merkCairan.replace(/\s+/g, ' ').trim();
+      if (!trimmed) return;
+      const key = trimmed.toUpperCase();
+      if (!map.has(key)) map.set(key, trimmed);
+    });
+    return Array.from(map.values()).sort((a, b) => a.localeCompare(b));
+  }, [serviceLogs]);
+
+  const savedAccuBrands = useMemo(() => {
+    const map = new Map<string, string>();
+    serviceLogs.forEach((l) => {
+      if (l.isDeleted || !l.merkAccu) return;
+      const trimmed = l.merkAccu.replace(/\s+/g, ' ').trim();
+      if (!trimmed) return;
+      const key = trimmed.toUpperCase();
+      if (!map.has(key)) map.set(key, trimmed);
+    });
+    return Array.from(map.values()).sort((a, b) => a.localeCompare(b));
+  }, [serviceLogs]);
+
+  const unitAccuCount = useMemo(
+    () => (selectedUnit ? getUnitAccuCount(selectedUnit) : 2),
+    [selectedUnit]
+  );
+
+  // Pastikan posisiAccu tetap 'Accu 1' untuk unit yang hanya memakai 1 accu
+  useEffect(() => {
+    if (isSelectedAccu && unitAccuCount === 1 && posisiAccu !== 'Accu 1') {
+      setPosisiAccu('Accu 1');
+    }
+  }, [isSelectedAccu, unitAccuCount, posisiAccu]);
+
+  const accuPriorSummary = useMemo(() => {
+    if (!selectedUnit || !selectedService || !isSelectedAccu) return null;
+    const effectiveDate = tanggal || todayIso();
+    const priorLogs = serviceLogs.filter(
+      (l) =>
+        !l.isDeleted &&
+        l.id !== editingLog?.id &&
+        l.unitId === selectedUnit.id &&
+        l.tanggal <= effectiveDate
+    );
+    return evaluateUnitAccuSlots(
+      selectedUnit,
+      selectedService.id,
+      priorLogs,
+      effectiveDate,
+      selectedService.intervalBulan || 12,
+      selectedService.batasWaspada || 80,
+      selectedService.batasSegera || 90
+    );
+  }, [
+    selectedUnit,
+    selectedService,
+    isSelectedAccu,
+    serviceLogs,
+    editingLog,
+    tanggal,
+  ]);
+
+  const accuPrematureWarning = useMemo(() => {
+    if (
+      !isSelectedAccu ||
+      jenisKegiatan !== 'Ganti' ||
+      !accuPriorSummary ||
+      !tanggal
+    ) {
+      return null;
+    }
+    const minBulan = selectedService?.intervalBulan || 12;
+    const targetSlots =
+      unitAccuCount === 1
+        ? [1]
+        : posisiAccu === 'Keduanya'
+          ? [1, 2]
+          : posisiAccu === 'Accu 2'
+            ? [2]
+            : [1];
+
+    const hits: Array<{ slotLabel: string; prevDate: string; months: number }> =
+      [];
+    for (const num of targetSlots) {
+      const slot = accuPriorSummary.slots.find((s) => s.slotNumber === num);
+      if (slot?.lastDate && tanggal > slot.lastDate) {
+        const minTarget = addMonthsIso(slot.lastDate, minBulan);
+        if (tanggal < minTarget) {
+          const days = Math.max(0, daysBetweenIso(slot.lastDate, tanggal));
+          const months = Math.round((days / 30.4375) * 10) / 10;
+          hits.push({
+            slotLabel: slot.slotLabel,
+            prevDate: slot.lastDate,
+            months,
+          });
+        }
+      }
+    }
+    return hits.length > 0 ? hits : null;
+  }, [
+    isSelectedAccu,
+    jenisKegiatan,
+    accuPriorSummary,
+    tanggal,
+    selectedService,
+    unitAccuCount,
+    posisiAccu,
+  ]);
 
   const unitSolarFilters = useMemo(() => {
     if (!selectedUnit) return [...FILTER_SOLAR_OPTIONS];
@@ -277,7 +424,10 @@ export function ServiceLogModal({
     let base: JenisKegiatan[];
     if (selectedService && isCoolantService(selectedService)) {
       base = ['Ganti', 'Tambah', 'Bilas'];
-    } else if (selectedService && isFilterUdaraService(selectedService)) {
+    } else if (
+      selectedService &&
+      (isFilterUdaraService(selectedService) || isAccuService(selectedService))
+    ) {
       base = ['Ganti', 'Cek/Bersihkan'];
     } else if (selectedService && isOliMesinService(selectedService)) {
       base = ['Ganti', 'Tambah'];
@@ -294,6 +444,45 @@ export function ServiceLogModal({
     if (!selectedUnit) return { km: null, tanggal: null };
     return getLatestOdometerForUnit(selectedUnit, odometerLogs);
   }, [odometerLogs, selectedUnit]);
+
+  // Pembacaan odometer acuan pada atau sebelum tanggal catatan servis (agar catatan tanggal mundur tidak salah dianggap KM turun)
+  const referenceOdoOnOrBeforeDate = useMemo(() => {
+    if (!selectedUnit) return { km: null, tanggal: null };
+    const effectiveDate = tanggal || todayIso();
+    const logsUpToDate = odometerLogs
+      .filter(
+        (l) =>
+          !l.isDeleted &&
+          l.unitId === selectedUnit.id &&
+          l.tanggal <= effectiveDate
+      )
+      .sort((a, b) => {
+        if (a.tanggal !== b.tanggal) return b.tanggal.localeCompare(a.tanggal);
+        return b.createdAt.localeCompare(a.createdAt);
+      });
+
+    if (logsUpToDate.length > 0) {
+      return { km: logsUpToDate[0].km, tanggal: logsUpToDate[0].tanggal };
+    }
+
+    const hasAnyOdoLog = odometerLogs.some(
+      (l) => !l.isDeleted && l.unitId === selectedUnit.id
+    );
+    if (
+      !hasAnyOdoLog &&
+      selectedUnit.currentKm !== null &&
+      selectedUnit.currentKm !== undefined &&
+      (!selectedUnit.currentKmDate ||
+        selectedUnit.currentKmDate <= effectiveDate)
+    ) {
+      return {
+        km: selectedUnit.currentKm,
+        tanggal: selectedUnit.currentKmDate ?? null,
+      };
+    }
+
+    return { km: null, tanggal: null };
+  }, [odometerLogs, selectedUnit, tanggal]);
 
   // Isi otomatis KM Saat Servis dari odometer terakhir saat memilih/mengganti unit (mode buat baru)
   useEffect(() => {
@@ -319,10 +508,23 @@ export function ServiceLogModal({
 
   const parsedKm = kmStr.trim() === '' ? null : Number(kmStr);
   const hasKmDropWarning =
+    selectedUnit?.odometerBerfungsi !== false &&
+    parsedKm !== null &&
+    !Number.isNaN(parsedKm) &&
+    parsedKm >= 0 &&
+    referenceOdoOnOrBeforeDate.km !== null &&
+    parsedKm < referenceOdoOnOrBeforeDate.km;
+
+  const isBackdatedLowerThanLatest =
+    !hasKmDropWarning &&
+    selectedUnit?.odometerBerfungsi !== false &&
     parsedKm !== null &&
     !Number.isNaN(parsedKm) &&
     parsedKm >= 0 &&
     latestOdo.km !== null &&
+    latestOdo.tanggal !== null &&
+    Boolean(tanggal) &&
+    tanggal < latestOdo.tanggal &&
     parsedKm < latestOdo.km;
 
   if (!open) return null;
@@ -365,7 +567,7 @@ export function ServiceLogModal({
       }
       if (hasKmDropWarning && !confirmKmDrop) {
         setErrorMsg(
-          'KM baru lebih kecil dari KM sebelumnya. Centang konfirmasi di bawah jika angka sudah benar.'
+          'KM baru lebih kecil dari pembacaan sebelumnya pada/sebelum tanggal ini. Centang konfirmasi di bawah kotak ini jika angka sudah benar.'
         );
         return;
       }
@@ -391,6 +593,33 @@ export function ServiceLogModal({
           : null;
       const kondisiPayload =
         jenisKegiatan === 'Cek/Bersihkan' ? kondisiTemuan : null;
+      const merkCairanPayload =
+        isSelectedCoolant &&
+        (jenisKegiatan === 'Ganti' ||
+          (jenisKegiatan === 'Tambah' && itemDitambahkan === 'Coolant'))
+          ? merkCairan.trim() || null
+          : null;
+      const effectivePosisiAccu: PosisiAccu | null =
+        isSelectedAccu && jenisKegiatan === 'Ganti'
+          ? unitAccuCount === 1
+            ? 'Accu 1'
+            : posisiAccu
+          : null;
+      const effectiveQtyAccu: 1 | 2 | null =
+        effectivePosisiAccu !== null
+          ? effectivePosisiAccu === 'Keduanya'
+            ? 2
+            : 1
+          : null;
+      const merkAccuPayload = isSelectedAccu ? merkAccu.trim() || null : null;
+      const kondisiAccuPayload =
+        isSelectedAccu && jenisKegiatan === 'Ganti' ? kondisiAccu : null;
+      const literPayload =
+        jenisKegiatan === 'Cek/Bersihkan' ||
+        isSelectedAccu ||
+        isSelectedFilterUdara
+          ? null
+          : literVal;
 
       if (editingLog) {
         saved = await updateServiceLog(editingLog.id, {
@@ -399,10 +628,15 @@ export function ServiceLogModal({
           jenisKegiatan,
           itemDitambahkan:
             jenisKegiatan === 'Tambah' ? itemDitambahkan : null,
-          jumlahLiter: jenisKegiatan === 'Cek/Bersihkan' ? null : literVal,
+          jumlahLiter: literPayload,
           filterOliDiganti: filterOliPayload,
           filterSolarDiganti: filterSolarPayload,
           kondisiTemuan: kondisiPayload,
+          merkCairan: merkCairanPayload,
+          merkAccu: merkAccuPayload,
+          kondisiAccu: kondisiAccuPayload,
+          posisiAccu: effectivePosisiAccu,
+          qtyAccu: effectiveQtyAccu,
           catatan,
           dicatatOleh,
         });
@@ -415,10 +649,15 @@ export function ServiceLogModal({
           jenisKegiatan,
           itemDitambahkan:
             jenisKegiatan === 'Tambah' ? itemDitambahkan : null,
-          jumlahLiter: jenisKegiatan === 'Cek/Bersihkan' ? null : literVal,
+          jumlahLiter: literPayload,
           filterOliDiganti: filterOliPayload,
           filterSolarDiganti: filterSolarPayload,
           kondisiTemuan: kondisiPayload,
+          merkCairan: merkCairanPayload,
+          merkAccu: merkAccuPayload,
+          kondisiAccu: kondisiAccuPayload,
+          posisiAccu: effectivePosisiAccu,
+          qtyAccu: effectiveQtyAccu,
           catatan,
           dicatatOleh,
         });
@@ -530,7 +769,7 @@ export function ServiceLogModal({
                             u.tipe.toUpperCase().includes(q)
                           );
                         });
-                        if (match) {
+                        if (match && match.id !== unitId) {
                           prevUnitIdRef.current = match.id;
                           kmManuallyEditedRef.current = false;
                           setUnitId(match.id);
@@ -676,9 +915,10 @@ export function ServiceLogModal({
                 )}
                 {jenisKegiatan === 'Cek/Bersihkan' && (
                   <p className="text-xs text-teal-800">
-                    Pemeriksaan atau pembersihan tidak mereset jadwal 40.000 km
-                    / 12 bulan. Pilih &ldquo;Harus Ganti&rdquo; agar status
-                    otomatis menjadi Segera.
+                    Pemeriksaan atau pembersihan tidak mereset jadwal.
+                    {isSelectedFilterUdara
+                      ? ' Pilih "Harus Ganti" agar status otomatis menjadi Segera.'
+                      : ''}
                   </p>
                 )}
               </div>
@@ -889,6 +1129,235 @@ export function ServiceLogModal({
                 </div>
               )}
 
+              {/* Field khusus Coolant (Ganti atau Tambah Coolant): Merk Coolant dropdown + ketik baru */}
+              {isSelectedCoolant &&
+                (jenisKegiatan === 'Ganti' ||
+                  (jenisKegiatan === 'Tambah' &&
+                    itemDitambahkan === 'Coolant')) && (
+                  <div className="space-y-2.5 p-3.5 rounded-lg bg-sky-50/70 border border-sky-200">
+                    <div>
+                      <label className="block text-sm font-semibold text-slate-900">
+                        Merk Coolant (Opsional)
+                      </label>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        Ketik merk baru saat pengisian atau pilih merk yang sudah
+                        pernah dicatat.
+                      </p>
+                    </div>
+                    {savedCoolantBrands.length > 0 && (
+                      <select
+                        value={
+                          savedCoolantBrands.some(
+                            (b) => b.toLowerCase() === merkCairan.trim().toLowerCase()
+                          )
+                            ? savedCoolantBrands.find(
+                                (b) =>
+                                  b.toLowerCase() ===
+                                  merkCairan.trim().toLowerCase()
+                              ) || ''
+                            : ''
+                        }
+                        onChange={(e) => {
+                          if (e.target.value) setMerkCairan(e.target.value);
+                        }}
+                        className="w-full min-h-[44px] px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+                      >
+                        <option value="">
+                          -- Pilih dari daftar merk tersimpan ({savedCoolantBrands.length}) --
+                        </option>
+                        {savedCoolantBrands.map((brand) => (
+                          <option key={brand} value={brand}>
+                            {brand}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                    <input
+                      type="text"
+                      maxLength={80}
+                      value={merkCairan}
+                      onChange={(e) => setMerkCairan(e.target.value)}
+                      placeholder="Atau ketik merk coolant baru (misal: Prestone, Top 1, Petroasia)"
+                      className="w-full min-h-[44px] px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+                    />
+                  </div>
+                )}
+
+              {/* Field khusus Accu: Posisi (Accu 1/2/Keduanya), Kondisi (Baru/Bekas), Merk Accu */}
+              {isSelectedAccu && (
+                <div className="space-y-3 p-3.5 rounded-lg bg-amber-50/60 border border-amber-200">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-sm font-semibold text-slate-900">
+                        Detail Penggantian / Cek Accu
+                      </div>
+                      <p className="text-xs text-slate-600 mt-0.5">
+                        Unit ini terpasang{' '}
+                        <strong>{unitAccuCount} accu</strong> · Batas minimal{' '}
+                        {selectedService?.intervalBulan || 12} bulan per accu
+                      </p>
+                    </div>
+                  </div>
+
+                  {jenisKegiatan === 'Ganti' && (
+                    <>
+                      <div className="space-y-1.5">
+                        <label className="block text-xs font-semibold text-slate-800">
+                          Accu yang Diganti (Jatuh Tempo Dihitung Terpisah)
+                        </label>
+                        {unitAccuCount === 1 ? (
+                          <div className="min-h-[44px] px-3 py-2 rounded-lg border border-slate-900 bg-slate-900 text-white text-xs font-semibold flex items-center justify-between">
+                            <span>Accu 1 (1 pcs — Tipe 1 Accu)</span>
+                            <span className="font-normal text-slate-300">
+                              {accuPriorSummary?.slots[0]?.lastDate
+                                ? `Terakhir: ${formatTanggalId(accuPriorSummary.slots[0].lastDate)}`
+                                : 'Belum tercatat'}
+                            </span>
+                          </div>
+                        ) : (
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                            {(
+                              [
+                                {
+                                  val: 'Accu 1' as PosisiAccu,
+                                  title: 'Accu 1 (1 pcs)',
+                                  sub: accuPriorSummary?.slots[0]?.lastDate
+                                    ? `Sk: ${formatTanggalId(accuPriorSummary.slots[0].lastDate)}`
+                                    : 'Belum tercatat',
+                                },
+                                {
+                                  val: 'Accu 2' as PosisiAccu,
+                                  title: 'Accu 2 (1 pcs)',
+                                  sub: accuPriorSummary?.slots[1]?.lastDate
+                                    ? `Sk: ${formatTanggalId(accuPriorSummary.slots[1].lastDate)}`
+                                    : 'Belum tercatat',
+                                },
+                                {
+                                  val: 'Keduanya' as PosisiAccu,
+                                  title: 'Keduanya (2 pcs)',
+                                  sub: 'Reset Accu 1 & 2',
+                                },
+                              ] as const
+                            ).map((opt) => {
+                              const active = posisiAccu === opt.val;
+                              return (
+                                <button
+                                  key={opt.val}
+                                  type="button"
+                                  onClick={() => setPosisiAccu(opt.val)}
+                                  className={`min-h-[48px] px-3 py-2 rounded-lg border text-left transition-colors ${
+                                    active
+                                      ? 'bg-slate-900 text-white border-slate-900'
+                                      : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-50'
+                                  }`}
+                                >
+                                  <div className="text-xs font-semibold">
+                                    {opt.title}
+                                  </div>
+                                  <div
+                                    className={`text-[11px] ${
+                                      active ? 'text-slate-300' : 'text-slate-500'
+                                    }`}
+                                  >
+                                    {opt.sub}
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <label className="block text-xs font-semibold text-slate-800">
+                          Kondisi Accu
+                        </label>
+                        <div className="grid grid-cols-2 gap-2">
+                          {(['Baru', 'Bekas'] as KondisiAccu[]).map((cond) => {
+                            const active = kondisiAccu === cond;
+                            return (
+                              <button
+                                key={cond}
+                                type="button"
+                                onClick={() => setKondisiAccu(cond)}
+                                className={`min-h-[44px] px-3 py-2 text-xs sm:text-sm font-semibold rounded-lg border transition-colors ${
+                                  active
+                                    ? cond === 'Baru'
+                                      ? 'bg-emerald-700 text-white border-emerald-700'
+                                      : 'bg-amber-700 text-white border-amber-700'
+                                    : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                                }`}
+                              >
+                                Accu {cond}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </>
+                  )}
+
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-semibold text-slate-800">
+                      Merk / Tipe Accu (Opsional)
+                    </label>
+                    {savedAccuBrands.length > 0 && (
+                      <select
+                        value={
+                          savedAccuBrands.some(
+                            (b) => b.toLowerCase() === merkAccu.trim().toLowerCase()
+                          )
+                            ? savedAccuBrands.find(
+                                (b) =>
+                                  b.toLowerCase() ===
+                                  merkAccu.trim().toLowerCase()
+                              ) || ''
+                            : ''
+                        }
+                        onChange={(e) => {
+                          if (e.target.value) setMerkAccu(e.target.value);
+                        }}
+                        className="w-full min-h-[44px] px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+                      >
+                        <option value="">
+                          -- Pilih merk/tipe accu tersimpan ({savedAccuBrands.length}) --
+                        </option>
+                        {savedAccuBrands.map((brand) => (
+                          <option key={brand} value={brand}>
+                            {brand}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                    <input
+                      type="text"
+                      maxLength={120}
+                      value={merkAccu}
+                      onChange={(e) => setMerkAccu(e.target.value)}
+                      placeholder="Contoh: ACCU FB NS 70, ACCU FB N 120, GS N100"
+                      className="w-full min-h-[44px] px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+                    />
+                  </div>
+
+                  {accuPrematureWarning && (
+                    <div className="p-3 rounded-lg bg-red-50 border border-red-300 text-xs text-red-900 space-y-1">
+                      <div className="font-bold flex items-center gap-1.5 text-red-800">
+                        <AlertTriangle className="w-4 h-4 shrink-0" />
+                        Kendala Terdeteksi: Ganti Sebelum 12 Bulan
+                      </div>
+                      {accuPrematureWarning.map((w) => (
+                        <div key={w.slotLabel}>
+                          {w.slotLabel} terakhir diganti{' '}
+                          <strong>{formatTanggalId(w.prevDate)}</strong> (baru{' '}
+                          <strong>{w.months} bulan</strong>). Periksa pengisian
+                          alternator/kelistrikan unit.
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Field khusus Tambah */}
               {jenisKegiatan === 'Tambah' && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-lg bg-slate-50 border border-slate-200">
@@ -935,7 +1404,11 @@ export function ServiceLogModal({
                     type="date"
                     max={todayIso()}
                     value={tanggal}
-                    onChange={(e) => setTanggal(e.target.value)}
+                    onChange={(e) => {
+                      setTanggal(e.target.value);
+                      setConfirmKmDrop(false);
+                      setErrorMsg(null);
+                    }}
                     required
                     className="w-full min-h-[44px] px-3 py-2 text-sm font-mono-tabular border border-slate-300 rounded-lg"
                   />
@@ -953,6 +1426,7 @@ export function ServiceLogModal({
                       kmManuallyEditedRef.current = true;
                       setKmStr(e.target.value);
                       setConfirmKmDrop(false);
+                      setErrorMsg(null);
                     }}
                     placeholder={
                       latestOdo.km !== null
@@ -968,8 +1442,25 @@ export function ServiceLogModal({
                         Terisi otomatis dari odometer terakhir
                       </p>
                     )}
+                  {isSelectedAccu && (
+                    <p className="text-[11px] text-slate-500">
+                      Opsional — jadwal Accu hanya dihitung per batas minimal{' '}
+                      {selectedService?.intervalBulan || 12} bulan (bukan KM).
+                    </p>
+                  )}
                 </div>
               </div>
+
+              {isBackdatedLowerThanLatest && (
+                <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-700">
+                  Tanggal catatan lebih lama dari odometer terakhir (
+                  <strong className="font-mono-tabular">
+                    {formatKm(latestOdo.km)}
+                  </strong>{' '}
+                  per {formatTanggalId(latestOdo.tanggal)}). Catatan dapat
+                  langsung disimpan tanpa mengubah KM saat ini unit.
+                </div>
+              )}
 
               {hasKmDropWarning && (
                 <div className="p-3 rounded-lg bg-amber-50 border border-amber-300 space-y-2">
@@ -980,18 +1471,24 @@ export function ServiceLogModal({
                       <strong className="font-mono-tabular">
                         {formatKm(parsedKm)}
                       </strong>
-                      ) lebih kecil dari pembacaan sebelumnya (
+                      ) lebih kecil dari pembacaan pada/sebelum tanggal ini (
                       <strong className="font-mono-tabular">
-                        {formatKm(latestOdo.km)}
+                        {formatKm(referenceOdoOnOrBeforeDate.km)}
                       </strong>
+                      {referenceOdoOnOrBeforeDate.tanggal
+                        ? ` per ${formatTanggalId(referenceOdoOnOrBeforeDate.tanggal)}`
+                        : ''}
                       ). Pastikan angka odometer tidak salah ketik.
                     </span>
                   </div>
-                  <label className="flex items-center gap-2 text-xs font-medium text-amber-950 cursor-pointer">
+                  <label className="flex items-center gap-2 text-xs font-medium text-amber-950 cursor-pointer min-h-[36px]">
                     <input
                       type="checkbox"
                       checked={confirmKmDrop}
-                      onChange={(e) => setConfirmKmDrop(e.target.checked)}
+                      onChange={(e) => {
+                        setConfirmKmDrop(e.target.checked);
+                        if (e.target.checked) setErrorMsg(null);
+                      }}
                       className="w-4 h-4 rounded border-amber-400"
                     />
                     Saya yakin angka KM ini benar (misal reset/ganti spidometer)
@@ -999,9 +1496,11 @@ export function ServiceLogModal({
                 </div>
               )}
 
-              {/* Jumlah Liter opsional untuk Ganti / Bilas (tidak dipakai pada Cek/Bersihkan) */}
+              {/* Jumlah Liter opsional untuk Ganti / Bilas cairan/oli (tidak dipakai pada Cek/Bersihkan, Filter Udara, & Accu) */}
               {jenisKegiatan !== 'Tambah' &&
-                jenisKegiatan !== 'Cek/Bersihkan' && (
+                jenisKegiatan !== 'Cek/Bersihkan' &&
+                !isSelectedAccu &&
+                !isSelectedFilterUdara && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div className="space-y-1.5">
                       <label className="block text-sm font-medium text-slate-700">
@@ -1033,7 +1532,9 @@ export function ServiceLogModal({
                 )}
 
               {(jenisKegiatan === 'Tambah' ||
-                jenisKegiatan === 'Cek/Bersihkan') && (
+                jenisKegiatan === 'Cek/Bersihkan' ||
+                isSelectedAccu ||
+                isSelectedFilterUdara) && (
                 <div className="space-y-1.5">
                   <label className="block text-sm font-medium text-slate-700">
                     Dicatat Oleh
@@ -1057,7 +1558,13 @@ export function ServiceLogModal({
                   maxLength={480}
                   value={catatan}
                   onChange={(e) => setCatatan(e.target.value)}
-                  placeholder="Contoh: Ganti filter oli sekalian, atau cek kebocoran selang"
+                  placeholder={
+                    isSelectedFilterUdara
+                      ? 'Contoh: Ganti filter udara baru, bersihkan rumah filter'
+                      : isSelectedAccu
+                        ? 'Contoh: Ganti accu baru, cek pengisian alternator'
+                        : 'Contoh: Ganti filter oli sekalian, atau cek kebocoran selang'
+                  }
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg resize-none"
                 />
               </div>
@@ -1065,9 +1572,23 @@ export function ServiceLogModal({
               {errorMsg && (
                 <div
                   ref={errorBoxRef}
-                  className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs font-medium text-red-700"
+                  className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs font-medium text-red-700 space-y-2"
                 >
-                  {errorMsg}
+                  <div>{errorMsg}</div>
+                  {hasKmDropWarning && !confirmKmDrop && (
+                    <label className="flex items-center gap-2 text-xs font-semibold text-amber-950 bg-amber-50 border border-amber-300 rounded-md px-2.5 py-2 cursor-pointer min-h-[44px]">
+                      <input
+                        type="checkbox"
+                        checked={confirmKmDrop}
+                        onChange={(e) => {
+                          setConfirmKmDrop(e.target.checked);
+                          if (e.target.checked) setErrorMsg(null);
+                        }}
+                        className="w-4 h-4 rounded border-amber-400 shrink-0"
+                      />
+                      Saya yakin angka KM ini benar (lanjutkan simpan)
+                    </label>
+                  )}
                 </div>
               )}
             </>

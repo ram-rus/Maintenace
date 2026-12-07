@@ -38,9 +38,11 @@ import {
   FleetUnit,
   ItemDitambahkan,
   JenisKegiatan,
+  KondisiAccu,
   KondisiTemuan,
   OdometerLog,
   OdometerSumber,
+  PosisiAccu,
   ServiceLog,
   ServiceType,
   UserRole,
@@ -49,6 +51,10 @@ import {
   DEFAULT_CORE_SERVICE_TYPES,
   DEFAULT_FLEET_SETTINGS,
   getLatestOdometerForUnit,
+  isAccuService,
+  isCoolantService,
+  isFilterUdaraService,
+  isOliMesinService,
   makeSafeId,
   makeUnitIdFromNoPol,
   normalizeNoPol,
@@ -56,10 +62,16 @@ import {
 } from '../utils/statusEngine';
 import { buildSampleDataset } from '../utils/sampleData';
 import {
+  ParsedImportAccuRow,
   ParsedImportMasterCoolantRow,
+  ParsedImportOliIntervalRow,
   ParsedImportServiceLogRow,
   ParsedImportSettingsRow,
   ParsedImportUnitRow,
+  fetchAttachedAccuDataset,
+  fetchAttachedFilterUdaraHistoryDataset,
+  fetchAttachedOliHistoryDataset,
+  fetchAttachedOliIntervalDataset,
   fetchAttachedRunningDataset,
 } from '../utils/excelImport';
 import {
@@ -114,6 +126,40 @@ function sanitizeKondisiTemuan(
   return null;
 }
 
+function sanitizeAccuCount(raw: number | null | undefined): 1 | 2 | null {
+  if (raw === 1) return 1;
+  if (raw === 2) return 2;
+  return null;
+}
+
+function sanitizeKondisiAccu(
+  raw: KondisiAccu | null | undefined
+): KondisiAccu | null {
+  if (raw === 'Baru' || raw === 'Bekas') return raw;
+  return null;
+}
+
+function sanitizePosisiAccu(
+  raw: PosisiAccu | null | undefined
+): PosisiAccu | null {
+  if (raw === 'Accu 1' || raw === 'Accu 2' || raw === 'Keduanya') return raw;
+  return null;
+}
+
+function sanitizeQtyAccu(raw: number | null | undefined): 1 | 2 | null {
+  if (raw === 1) return 1;
+  if (raw === 2) return 2;
+  return null;
+}
+
+function sanitizeOptionalLabel(
+  raw: string | null | undefined,
+  maxLen: number
+): string | null {
+  const cleaned = (raw ?? '').replace(/\s+/g, ' ').trim();
+  return cleaned ? cleaned.slice(0, maxLen) : null;
+}
+
 function createInitialServiceTypes(): ServiceType[] {
   const now = new Date().toISOString();
   return DEFAULT_CORE_SERVICE_TYPES.map((st) => ({
@@ -122,6 +168,8 @@ function createInitialServiceTypes(): ServiceType[] {
     updatedAt: now,
   }));
 }
+
+const METER_SCALE_THRESHOLD = 5_000_000;
 
 function writeLocalJson<T>(key: string, value: T): void {
   try {
@@ -205,7 +253,8 @@ function unitNeedsFirestoreWrite(
     !sameCustomIntervalMap(prev.customIntervals, next.customIntervals) ||
     (prev.rata2KmPerHari ?? null) !== (next.rata2KmPerHari ?? null) ||
     (prev.currentKm ?? null) !== (next.currentKm ?? null) ||
-    (prev.currentKmDate ?? null) !== (next.currentKmDate ?? null)
+    (prev.currentKmDate ?? null) !== (next.currentKmDate ?? null) ||
+    (prev.accuCount ?? null) !== (next.accuCount ?? null)
   );
 }
 
@@ -794,6 +843,509 @@ function buildEntitiesFromRunningDataset(
   };
 }
 
+function applyOliIntervalsToExistingUnits(
+  rows: ParsedImportOliIntervalRow[],
+  existingUnits: FleetUnit[],
+  existingServiceTypes: ServiceType[],
+  actorEmail: string
+): {
+  nextUnits: FleetUnit[];
+  updatedUnits: FleetUnit[];
+  unchangedCount: number;
+  unmatchedPlates: string[];
+  skippedInvalidCount: number;
+} {
+  const now = new Date().toISOString();
+  const oliType =
+    existingServiceTypes.find((s) => isOliMesinService(s)) ||
+    existingServiceTypes.find((s) => s.id === 'srv_oli_mesin');
+
+  if (!oliType) {
+    throw new Error('Jenis servis "Oli Mesin" tidak ditemukan.');
+  }
+
+  const unitMap = new Map<string, FleetUnit>(
+    existingUnits.map((u) => [normalizeNoPol(u.noPol), u])
+  );
+  const updatedUnitIds = new Set<string>();
+  const unmatchedPlates: string[] = [];
+  let unchangedCount = 0;
+  let skippedInvalidCount = 0;
+
+  for (const row of rows) {
+    if (row.error) {
+      skippedInvalidCount++;
+      continue;
+    }
+    const noPol = normalizeNoPol(row.noPol);
+    const existing = unitMap.get(noPol);
+    if (!existing || existing.isDeleted) {
+      unmatchedPlates.push(noPol);
+      continue;
+    }
+
+    const nextCustomIntervals = { ...(existing.customIntervals || {}) };
+    nextCustomIntervals[oliType.id] = {
+      intervalKm: row.intervalKm,
+      intervalBulan: row.intervalBulan,
+    };
+
+    const updated: FleetUnit = {
+      ...existing,
+      customIntervals: nextCustomIntervals,
+      updatedAt: now,
+      updatedBy: actorEmail,
+    };
+
+    if (unitNeedsFirestoreWrite(existing, updated)) {
+      unitMap.set(noPol, updated);
+      updatedUnitIds.add(updated.id);
+    } else {
+      unchangedCount++;
+    }
+  }
+
+  const nextUnits = Array.from(unitMap.values());
+  const updatedUnits = nextUnits.filter((u) => updatedUnitIds.has(u.id));
+
+  return {
+    nextUnits,
+    updatedUnits,
+    unchangedCount,
+    unmatchedPlates,
+    skippedInvalidCount,
+  };
+}
+
+function applyServiceHistoryLogsToExistingUnits(
+  rows: ParsedImportServiceLogRow[],
+  existingUnits: FleetUnit[],
+  existingServiceTypes: ServiceType[],
+  existingLogs: ServiceLog[],
+  actorEmail: string,
+  allLogsById?: Map<string, ServiceLog>,
+  fallbackServiceType?: ServiceType | null
+): {
+  nextLogs: ServiceLog[];
+  insertedLogs: ServiceLog[];
+  skippedDuplicateCount: number;
+  unmatchedPlates: string[];
+  skippedInvalidCount: number;
+} {
+  const now = new Date().toISOString();
+  const defaultType =
+    fallbackServiceType ||
+    existingServiceTypes.find((s) => isOliMesinService(s)) ||
+    existingServiceTypes.find((s) => s.id === 'srv_oli_mesin');
+
+  if (!defaultType) {
+    throw new Error('Jenis servis tujuan tidak ditemukan.');
+  }
+
+  const unitMap = new Map<string, FleetUnit>(
+    existingUnits.map((u) => [normalizeNoPol(u.noPol), u])
+  );
+
+  const deletedLogSigSet = new Set<string>();
+  if (allLogsById) {
+    allLogsById.forEach((l) => {
+      if (l.isDeleted) {
+        deletedLogSigSet.add(
+          `${l.unitId}|${l.serviceTypeId}|${l.tanggal}|${l.jenisKegiatan}`
+        );
+      }
+    });
+  }
+
+  const workingLogsMap = new Map<string, ServiceLog>(
+    existingLogs.map((l) => [l.id, l])
+  );
+  const existingDateActivitySet = new Set(
+    existingLogs
+      .filter((l) => !l.isDeleted)
+      .map((l) => `${l.unitId}|${l.serviceTypeId}|${l.tanggal}|${l.jenisKegiatan}`)
+  );
+
+  const insertedLogs: ServiceLog[] = [];
+  const unmatchedPlates: string[] = [];
+  let skippedDuplicateCount = 0;
+  let skippedInvalidCount = 0;
+
+  rows.forEach((row, idx) => {
+    if (row.error) {
+      skippedInvalidCount++;
+      return;
+    }
+    const noPol = normalizeNoPol(row.noPol);
+    const unit = unitMap.get(noPol);
+    if (!unit || unit.isDeleted) {
+      unmatchedPlates.push(noPol);
+      return;
+    }
+
+    const matchedType =
+      existingServiceTypes.find(
+        (st) =>
+          !st.isDeleted &&
+          st.nama.trim().toLowerCase() === row.jenisServis.trim().toLowerCase()
+      ) || defaultType;
+
+    const dateActKey = `${unit.id}|${matchedType.id}|${row.tanggal}|${row.kegiatan}`;
+    if (deletedLogSigSet.has(dateActKey) || existingDateActivitySet.has(dateActKey)) {
+      skippedDuplicateCount++;
+      return;
+    }
+
+    existingDateActivitySet.add(dateActKey);
+
+    let logId = makeDeterministicImportLogId(
+      unit.id,
+      matchedType.id,
+      row.tanggal,
+      row.kegiatan,
+      idx
+    );
+    let metaLog = allLogsById?.get(logId);
+    if (metaLog && metaLog.unitId !== unit.id) {
+      logId = `${logId.slice(0, 96)}_${Date.now().toString(36)}_${idx}`;
+      metaLog = allLogsById?.get(logId);
+    }
+    if (workingLogsMap.has(logId)) {
+      skippedDuplicateCount++;
+      return;
+    }
+
+    const created: ServiceLog = {
+      id: logId,
+      unitId: unit.id,
+      noPol: unit.noPol,
+      serviceTypeId: matchedType.id,
+      serviceTypeName: matchedType.nama,
+      tanggal: row.tanggal,
+      kmSaatServis: row.kmSaatServis,
+      jenisKegiatan: row.kegiatan,
+      itemDitambahkan: null,
+      jumlahLiter: row.jumlahLiter,
+      catatan: row.catatan.slice(0, 500),
+      dicatatOleh: actorEmail,
+      isDeleted: false,
+      deletedAt: null,
+      deletedBy: null,
+      createdAt: metaLog?.createdAt || now,
+      updatedAt: now,
+    };
+
+    workingLogsMap.set(logId, created);
+    insertedLogs.push(created);
+  });
+
+  const nextLogs = Array.from(workingLogsMap.values());
+  return {
+    nextLogs,
+    insertedLogs,
+    skippedDuplicateCount,
+    unmatchedPlates,
+    skippedInvalidCount,
+  };
+}
+
+function applyAccuHistoryLogsToExistingUnits(
+  rows: ParsedImportAccuRow[],
+  existingUnits: FleetUnit[],
+  existingServiceTypes: ServiceType[],
+  existingLogs: ServiceLog[],
+  actorEmail: string,
+  allLogsById?: Map<string, ServiceLog>
+): {
+  nextUnits: FleetUnit[];
+  updatedUnits: FleetUnit[];
+  nextLogs: ServiceLog[];
+  insertedLogs: ServiceLog[];
+  skippedDuplicateCount: number;
+  unmatchedPlates: string[];
+  skippedInvalidCount: number;
+} {
+  const now = new Date().toISOString();
+  const accuType =
+    existingServiceTypes.find((s) => isAccuService(s)) ||
+    existingServiceTypes.find((s) => s.id === 'srv_accu');
+
+  if (!accuType) {
+    throw new Error('Jenis servis Accu belum tersedia.');
+  }
+
+  const workingUnitMap = new Map<string, FleetUnit>(
+    existingUnits.map((u) => [u.id, u])
+  );
+  const unitByNoPol = new Map<string, FleetUnit>(
+    existingUnits
+      .filter((u) => !u.isDeleted)
+      .map((u) => [normalizeNoPol(u.noPol), u])
+  );
+
+  const unmatchedSet = new Set<string>();
+  const matchedValidRows: ParsedImportAccuRow[] = [];
+  let skippedInvalidCount = 0;
+
+  rows.forEach((row) => {
+    if (row.error) {
+      skippedInvalidCount++;
+      return;
+    }
+    const noPol = normalizeNoPol(row.noPol);
+    const unit = unitByNoPol.get(noPol);
+    if (!unit) {
+      unmatchedSet.add(noPol);
+      return;
+    }
+    matchedValidRows.push(row);
+  });
+
+  // Deteksi unit 1-accu (N 100 / NS 100 / NS 40) dari merk accu pada baris valid
+  const unitRequiresOneAccu = new Set<string>();
+  matchedValidRows.forEach((row) => {
+    if (row.detectedAccuCount === 1) {
+      const unit = unitByNoPol.get(normalizeNoPol(row.noPol));
+      if (unit) unitRequiresOneAccu.add(unit.id);
+    }
+  });
+
+  const updatedUnits: FleetUnit[] = [];
+  unitRequiresOneAccu.forEach((unitId) => {
+    const unit = workingUnitMap.get(unitId);
+    if (unit && unit.accuCount !== 1) {
+      const updatedUnit: FleetUnit = {
+        ...unit,
+        accuCount: 1,
+        updatedAt: now,
+        updatedBy: actorEmail,
+      };
+      workingUnitMap.set(unitId, updatedUnit);
+      updatedUnits.push(updatedUnit);
+    }
+  });
+
+  // Hitung jumlah record aktif yang sudah ada per tuple (unit|tanggal|merk|kondisi|qty) agar impor ulang aman
+  const activeTupleBudget = new Map<string, number>();
+  const slotDatesByUnit = new Map<
+    string,
+    { slot1: string | null; slot2: string | null }
+  >();
+
+  const existingAccuAsc = existingLogs
+    .filter(
+      (l) =>
+        !l.isDeleted &&
+        l.jenisKegiatan === 'Ganti' &&
+        (l.serviceTypeId === accuType.id ||
+          l.serviceTypeName.trim().toLowerCase() === 'accu')
+    )
+    .sort((a, b) => {
+      if (a.tanggal !== b.tanggal) return a.tanggal.localeCompare(b.tanggal);
+      return (a.createdAt || '').localeCompare(b.createdAt || '');
+    });
+
+  existingAccuAsc.forEach((l) => {
+    const sig = `${l.unitId}|${l.tanggal}|${(l.merkAccu || '').toUpperCase()}|${l.kondisiAccu || ''}|${l.qtyAccu ?? 1}`;
+    activeTupleBudget.set(sig, (activeTupleBudget.get(sig) || 0) + 1);
+
+    const state = slotDatesByUnit.get(l.unitId) || { slot1: null, slot2: null };
+    const unit = workingUnitMap.get(l.unitId);
+    const accuCnt = unit?.accuCount === 1 ? 1 : 2;
+    if (accuCnt === 1) {
+      state.slot1 = l.tanggal;
+    } else if (l.posisiAccu === 'Keduanya' || l.qtyAccu === 2) {
+      state.slot1 = l.tanggal;
+      state.slot2 = l.tanggal;
+    } else if (l.posisiAccu === 'Accu 2') {
+      state.slot2 = l.tanggal;
+    } else if (l.posisiAccu === 'Accu 1') {
+      state.slot1 = l.tanggal;
+    } else if (!state.slot1) {
+      state.slot1 = l.tanggal;
+    } else if (!state.slot2) {
+      state.slot2 = l.tanggal;
+    } else if (state.slot2 < state.slot1) {
+      state.slot2 = l.tanggal;
+    } else {
+      state.slot1 = l.tanggal;
+    }
+    slotDatesByUnit.set(l.unitId, state);
+  });
+
+  // Kelompokkan baris valid per unit dan urutkan kronologis (tanggal asc, rowNumber asc)
+  // untuk hanya mengambil catatan TERAKHIR per posisi (Accu 1 / Accu 2) sebagai baseline aman.
+  const rowsByUnitId = new Map<string, ParsedImportAccuRow[]>();
+  matchedValidRows.forEach((row) => {
+    const unit = unitByNoPol.get(normalizeNoPol(row.noPol));
+    if (!unit) return;
+    const list = rowsByUnitId.get(unit.id) || [];
+    list.push(row);
+    rowsByUnitId.set(unit.id, list);
+  });
+
+  const workingLogsMap = new Map<string, ServiceLog>(
+    existingLogs.map((l) => [l.id, l])
+  );
+  const insertedLogs: ServiceLog[] = [];
+  let skippedDuplicateCount = 0;
+
+  rowsByUnitId.forEach((unitRows, unitId) => {
+    const latestUnit = workingUnitMap.get(unitId);
+    if (!latestUnit) return;
+    const effectiveAccuCount: 1 | 2 = latestUnit.accuCount === 1 ? 1 : 2;
+
+    const sortedUnitRows = [...unitRows].sort((a, b) => {
+      if (a.tanggal !== b.tanggal) return a.tanggal.localeCompare(b.tanggal);
+      return a.rowNumber - b.rowNumber;
+    });
+
+    const existingSlots = slotDatesByUnit.get(unitId) || {
+      slot1: null,
+      slot2: null,
+    };
+
+    const slot1State: { row: ParsedImportAccuRow | null; date: string | null } =
+      { row: null, date: existingSlots.slot1 };
+    const slot2State: { row: ParsedImportAccuRow | null; date: string | null } =
+      { row: null, date: existingSlots.slot2 };
+
+    sortedUnitRows.forEach((row) => {
+      if (effectiveAccuCount === 1) {
+        slot1State.row = row;
+        slot1State.date = row.tanggal;
+        slot2State.row = null;
+        slot2State.date = null;
+      } else if (row.qtyAccu === 2) {
+        slot1State.row = row;
+        slot1State.date = row.tanggal;
+        slot2State.row = row;
+        slot2State.date = row.tanggal;
+      } else {
+        if (!slot1State.date) {
+          slot1State.row = row;
+          slot1State.date = row.tanggal;
+        } else if (!slot2State.date) {
+          slot2State.row = row;
+          slot2State.date = row.tanggal;
+        } else if (slot2State.date < slot1State.date) {
+          slot2State.row = row;
+          slot2State.date = row.tanggal;
+        } else {
+          slot1State.row = row;
+          slot1State.date = row.tanggal;
+        }
+      }
+    });
+
+    const selectedEntries: {
+      row: ParsedImportAccuRow;
+      posisiAccu: PosisiAccu;
+      qtyAccu: 1 | 2;
+    }[] = [];
+
+    if (effectiveAccuCount === 1) {
+      if (slot1State.row) {
+        selectedEntries.push({
+          row: slot1State.row,
+          posisiAccu: 'Accu 1',
+          qtyAccu: 1,
+        });
+      }
+    } else if (
+      slot1State.row &&
+      slot2State.row &&
+      slot1State.row === slot2State.row
+    ) {
+      selectedEntries.push({
+        row: slot1State.row,
+        posisiAccu: 'Keduanya',
+        qtyAccu: 2,
+      });
+    } else {
+      if (slot1State.row) {
+        selectedEntries.push({
+          row: slot1State.row,
+          posisiAccu: 'Accu 1',
+          qtyAccu: 1,
+        });
+      }
+      if (slot2State.row) {
+        selectedEntries.push({
+          row: slot2State.row,
+          posisiAccu: 'Accu 2',
+          qtyAccu: 1,
+        });
+      }
+    }
+
+    skippedDuplicateCount += sortedUnitRows.length - selectedEntries.length;
+
+    selectedEntries.forEach(({ row, posisiAccu, qtyAccu }) => {
+      const logId = makeDeterministicImportLogId(
+        latestUnit.id,
+        accuType.id,
+        row.tanggal,
+        'Ganti',
+        row.rowNumber
+      );
+      const existingAll = allLogsById?.get(logId);
+      if (existingAll?.isDeleted || workingLogsMap.has(logId)) {
+        skippedDuplicateCount++;
+        return;
+      }
+
+      const sig = `${latestUnit.id}|${row.tanggal}|${row.merkAccu.toUpperCase()}|${row.kondisiAccu}|${qtyAccu}`;
+      const remainingBudget = activeTupleBudget.get(sig) || 0;
+      if (remainingBudget > 0) {
+        activeTupleBudget.set(sig, remainingBudget - 1);
+        skippedDuplicateCount++;
+        return;
+      }
+
+      const created: ServiceLog = {
+        id: logId,
+        unitId: latestUnit.id,
+        noPol: latestUnit.noPol,
+        serviceTypeId: accuType.id,
+        serviceTypeName: accuType.nama,
+        tanggal: row.tanggal,
+        kmSaatServis: null,
+        jenisKegiatan: 'Ganti',
+        itemDitambahkan: null,
+        jumlahLiter: null,
+        merkAccu: sanitizeOptionalLabel(row.merkAccu, 120),
+        kondisiAccu: row.kondisiAccu,
+        posisiAccu,
+        qtyAccu,
+        catatan: `${qtyAccu} pcs (${posisiAccu}) · ${row.kondisiAccu}${row.merkAccu ? ` · ${row.merkAccu}` : ''}`.slice(
+          0,
+          500
+        ),
+        dicatatOleh: actorEmail,
+        isDeleted: false,
+        deletedAt: null,
+        deletedBy: null,
+        createdAt: existingAll?.createdAt || now,
+        updatedAt: now,
+      };
+
+      workingLogsMap.set(logId, created);
+      insertedLogs.push(created);
+    });
+  });
+
+  return {
+    nextUnits: Array.from(workingUnitMap.values()),
+    updatedUnits,
+    nextLogs: Array.from(workingLogsMap.values()),
+    insertedLogs,
+    skippedDuplicateCount,
+    unmatchedPlates: Array.from(unmatchedSet),
+    skippedInvalidCount,
+  };
+}
+
 export interface AddUnitInput {
   noPol: string;
   sopir: string;
@@ -810,6 +1362,7 @@ export interface AddUnitInput {
   initialKmDate?: string | null;
   filterSolarList?: FilterSolarItem[] | null;
   filterOliIntervalOli?: 1 | 2 | null;
+  accuCount?: 1 | 2 | null;
 }
 
 export interface AddServiceLogInput {
@@ -823,6 +1376,11 @@ export interface AddServiceLogInput {
   filterOliDiganti?: boolean | null;
   filterSolarDiganti?: FilterSolarItem[] | null;
   kondisiTemuan?: KondisiTemuan | null;
+  merkCairan?: string | null;
+  merkAccu?: string | null;
+  kondisiAccu?: KondisiAccu | null;
+  posisiAccu?: PosisiAccu | null;
+  qtyAccu?: 1 | 2 | null;
   catatan: string;
   dicatatOleh?: string;
 }
@@ -836,6 +1394,11 @@ export interface UpdateServiceLogInput {
   filterOliDiganti?: boolean | null;
   filterSolarDiganti?: FilterSolarItem[] | null;
   kondisiTemuan?: KondisiTemuan | null;
+  merkCairan?: string | null;
+  merkAccu?: string | null;
+  kondisiAccu?: KondisiAccu | null;
+  posisiAccu?: PosisiAccu | null;
+  qtyAccu?: 1 | 2 | null;
   catatan: string;
   dicatatOleh?: string;
 }
@@ -1020,6 +1583,19 @@ interface FleetContextValue {
     unitsCount: number;
     logsCount: number;
     odoCount: number;
+  }>;
+  importOliIntervals: (rows: ParsedImportOliIntervalRow[]) => Promise<{
+    updatedCount: number;
+    unchangedCount: number;
+    unmatchedPlates: string[];
+    skippedInvalidCount: number;
+  }>;
+  importAccuHistoryLogs: (rows: ParsedImportAccuRow[]) => Promise<{
+    insertedCount: number;
+    skippedDuplicateCount: number;
+    updatedUnitsCount: number;
+    unmatchedPlates: string[];
+    skippedInvalidCount: number;
   }>;
   addServiceType: (input: {
     nama: string;
@@ -1757,6 +2333,812 @@ export function FleetProvider({ children }: { children: React.ReactNode }) {
             );
           }
         }
+
+        // Sinkronisasi otomatis satu kali interval pergantian Oli Mesin dari CSV terlampir
+        const OLI_INTERVAL_SYNC_MARKER = 'oli_interval_sync_20261202_v1';
+        if (resolvedRole === 'Admin') {
+          try {
+            const latestOliSyncTs = loadedAudit.find(
+              (a) => a.entityId === OLI_INTERVAL_SYNC_MARKER
+            )?.timestamp;
+            const latestBulkClearTs = loadedAudit.find(
+              (a) => a.entityId === 'bulk_clear'
+            )?.timestamp;
+            const hasOliSync = Boolean(latestOliSyncTs);
+            const wasClearedAfterOliSync = Boolean(
+              latestOliSyncTs &&
+                latestBulkClearTs &&
+                latestBulkClearTs > latestOliSyncTs
+            );
+
+            if (
+              auditFetchSucceeded &&
+              !hasOliSync &&
+              !wasClearedAfterOliSync &&
+              loadedUnits.length > 0
+            ) {
+              const oliRows = await fetchAttachedOliIntervalDataset();
+              const applied = applyOliIntervalsToExistingUnits(
+                oliRows,
+                loadedUnits,
+                loadedTypes,
+                emailLower
+              );
+              if (applied.updatedUnits.length > 0) {
+                await writeBatchUnitsAndLogsToFirestore(
+                  applied.updatedUnits,
+                  [],
+                  []
+                );
+                loadedUnits = applied.nextUnits;
+                applied.updatedUnits.forEach((u) =>
+                  allUnitsByIdRef.current.set(u.id, u)
+                );
+              }
+
+              const unmatchedInfo =
+                applied.unmatchedPlates.length > 0
+                  ? ` ${applied.unmatchedPlates.length} No Pol di CSV belum terdaftar di master unit: ${applied.unmatchedPlates.join(', ')}.`
+                  : '';
+              const oliNotice = `Interval Oli Mesin berhasil diterapkan ke ${applied.updatedUnits.length} unit (${applied.unchangedCount} sudah sama).${unmatchedInfo}`;
+              nextAutoSyncNotice = nextAutoSyncNotice
+                ? `${nextAutoSyncNotice} ${oliNotice}`
+                : oliNotice;
+
+              const oliAuditId = makeSafeId('audit');
+              const oliAuditEntry: AuditLog = {
+                id: oliAuditId,
+                actorEmail: emailLower,
+                actorUid: firebaseUser.uid,
+                action: 'IMPORT',
+                entityType: 'units',
+                entityId: OLI_INTERVAL_SYNC_MARKER,
+                summary:
+                  `Sinkronisasi otomatis interval Oli Mesin: ${applied.updatedUnits.length} unit diperbarui, ${applied.unchangedCount} sudah sama, ${applied.unmatchedPlates.length} belum terdaftar (${applied.unmatchedPlates.join(', ') || '-'})`.slice(
+                    0,
+                    390
+                  ),
+                timestamp: new Date().toISOString(),
+              };
+              const { id: _oliAuditDocId, ...oliAuditPayload } = oliAuditEntry;
+              await setDoc(
+                doc(db, 'audit_logs', oliAuditId),
+                stripUndefined(oliAuditPayload)
+              ).catch((err) => {
+                console.warn(
+                  'Gagal mencatat audit sinkronisasi interval oli:',
+                  err
+                );
+              });
+              loadedAudit = [oliAuditEntry, ...loadedAudit].slice(0, 1000);
+            }
+          } catch (err) {
+            console.warn('Sinkronisasi otomatis interval Oli Mesin gagal:', err);
+            const oliErr = getFriendlyFirestoreErrorMessage(
+              err,
+              'Sebagian data interval Oli Mesin gagal disinkronkan ke Firestore.'
+            );
+            nextSyncError = nextSyncError ? `${nextSyncError} ${oliErr}` : oliErr;
+          }
+        }
+
+        // Sinkronisasi otomatis satu kali riwayat ganti Oli Mesin terakhir dari CSV terlampir
+        const OLI_HISTORY_SYNC_MARKER = 'oli_history_sync_20261202_v1';
+        if (resolvedRole === 'Admin') {
+          try {
+            const latestOliHistTs = loadedAudit.find(
+              (a) => a.entityId === OLI_HISTORY_SYNC_MARKER
+            )?.timestamp;
+            const latestBulkClearTs = loadedAudit.find(
+              (a) => a.entityId === 'bulk_clear'
+            )?.timestamp;
+            const hasOliHistSync = Boolean(latestOliHistTs);
+            const wasClearedAfterOliHistSync = Boolean(
+              latestOliHistTs &&
+                latestBulkClearTs &&
+                latestBulkClearTs > latestOliHistTs
+            );
+
+            if (
+              auditFetchSucceeded &&
+              !hasOliHistSync &&
+              !wasClearedAfterOliHistSync &&
+              loadedUnits.length > 0
+            ) {
+              const oliHistRows = await fetchAttachedOliHistoryDataset();
+              const appliedHist = applyServiceHistoryLogsToExistingUnits(
+                oliHistRows,
+                loadedUnits,
+                loadedTypes,
+                loadedLogs,
+                emailLower,
+                allLogsByIdRef.current
+              );
+
+              if (appliedHist.insertedLogs.length > 0) {
+                await writeBatchUnitsAndLogsToFirestore(
+                  [],
+                  appliedHist.insertedLogs,
+                  []
+                );
+                loadedLogs = appliedHist.nextLogs;
+                appliedHist.insertedLogs.forEach((l) =>
+                  allLogsByIdRef.current.set(l.id, l)
+                );
+              }
+
+              const unmatchedHistInfo =
+                appliedHist.unmatchedPlates.length > 0
+                  ? ` ${appliedHist.unmatchedPlates.length} No Pol belum terdaftar di Master Unit: ${appliedHist.unmatchedPlates.join(', ')}.`
+                  : '';
+              const histNotice = `Riwayat ganti Oli Mesin berhasil dimasukkan: ${appliedHist.insertedLogs.length} catatan ditambahkan (${appliedHist.skippedDuplicateCount} duplikat dilewati).${unmatchedHistInfo}`;
+              nextAutoSyncNotice = nextAutoSyncNotice
+                ? `${nextAutoSyncNotice} ${histNotice}`
+                : histNotice;
+
+              const histAuditId = makeSafeId('audit');
+              const histAuditEntry: AuditLog = {
+                id: histAuditId,
+                actorEmail: emailLower,
+                actorUid: firebaseUser.uid,
+                action: 'IMPORT',
+                entityType: 'service_logs',
+                entityId: OLI_HISTORY_SYNC_MARKER,
+                summary:
+                  `Sinkronisasi otomatis riwayat ganti Oli Mesin: ${appliedHist.insertedLogs.length} ditambahkan, ${appliedHist.skippedDuplicateCount} duplikat dilewati, ${appliedHist.unmatchedPlates.length} belum terdaftar (${appliedHist.unmatchedPlates.join(', ') || '-'})`.slice(
+                    0,
+                    390
+                  ),
+                timestamp: new Date().toISOString(),
+              };
+              const { id: _histAuditDocId, ...histAuditPayload } = histAuditEntry;
+              await setDoc(
+                doc(db, 'audit_logs', histAuditId),
+                stripUndefined(histAuditPayload)
+              ).catch((err) => {
+                console.warn(
+                  'Gagal mencatat audit sinkronisasi riwayat oli:',
+                  err
+                );
+              });
+              loadedAudit = [histAuditEntry, ...loadedAudit].slice(0, 1000);
+            }
+          } catch (err) {
+            console.warn(
+              'Sinkronisasi otomatis riwayat ganti Oli Mesin gagal:',
+              err
+            );
+            const histErr = getFriendlyFirestoreErrorMessage(
+              err,
+              'Sebagian data riwayat ganti Oli Mesin gagal disinkronkan ke Firestore.'
+            );
+            nextSyncError = nextSyncError ? `${nextSyncError} ${histErr}` : histErr;
+          }
+        }
+
+        // Sinkronisasi otomatis satu kali riwayat ganti Filter Udara terakhir dari CSV terlampir
+        const FILTER_UDARA_HISTORY_SYNC_MARKER =
+          'filter_udara_history_sync_20261202_v1';
+        if (resolvedRole === 'Admin') {
+          try {
+            const latestFilterUdaraHistTs = loadedAudit.find(
+              (a) => a.entityId === FILTER_UDARA_HISTORY_SYNC_MARKER
+            )?.timestamp;
+            const latestBulkClearTs = loadedAudit.find(
+              (a) => a.entityId === 'bulk_clear'
+            )?.timestamp;
+            const hasFilterUdaraHistSync = Boolean(latestFilterUdaraHistTs);
+            const wasClearedAfterFilterUdaraHistSync = Boolean(
+              latestFilterUdaraHistTs &&
+                latestBulkClearTs &&
+                latestBulkClearTs > latestFilterUdaraHistTs
+            );
+
+            if (
+              auditFetchSucceeded &&
+              !hasFilterUdaraHistSync &&
+              !wasClearedAfterFilterUdaraHistSync &&
+              loadedUnits.length > 0
+            ) {
+              const filterUdaraRows =
+                await fetchAttachedFilterUdaraHistoryDataset();
+              const filterUdaraType =
+                loadedTypes.find((s) => !s.isDeleted && isFilterUdaraService(s)) ||
+                loadedTypes.find(
+                  (s) => !s.isDeleted && s.id === 'srv_filter_udara'
+                ) ||
+                null;
+              const appliedFilterUdara =
+                applyServiceHistoryLogsToExistingUnits(
+                  filterUdaraRows,
+                  loadedUnits,
+                  loadedTypes,
+                  loadedLogs,
+                  emailLower,
+                  allLogsByIdRef.current,
+                  filterUdaraType
+                );
+
+              if (appliedFilterUdara.insertedLogs.length > 0) {
+                await writeBatchUnitsAndLogsToFirestore(
+                  [],
+                  appliedFilterUdara.insertedLogs,
+                  []
+                );
+                loadedLogs = appliedFilterUdara.nextLogs;
+                appliedFilterUdara.insertedLogs.forEach((l) =>
+                  allLogsByIdRef.current.set(l.id, l)
+                );
+              }
+
+              const unmatchedFilterInfo =
+                appliedFilterUdara.unmatchedPlates.length > 0
+                  ? ` ${appliedFilterUdara.unmatchedPlates.length} No Pol belum terdaftar di Master Unit: ${appliedFilterUdara.unmatchedPlates.join(', ')}.`
+                  : '';
+              const filterNotice = `Riwayat ganti Filter Udara berhasil dimasukkan: ${appliedFilterUdara.insertedLogs.length} catatan ditambahkan (${appliedFilterUdara.skippedDuplicateCount} duplikat dilewati).${unmatchedFilterInfo}`;
+              nextAutoSyncNotice = nextAutoSyncNotice
+                ? `${nextAutoSyncNotice} ${filterNotice}`
+                : filterNotice;
+
+              const filterAuditId = makeSafeId('audit');
+              const filterAuditEntry: AuditLog = {
+                id: filterAuditId,
+                actorEmail: emailLower,
+                actorUid: firebaseUser.uid,
+                action: 'IMPORT',
+                entityType: 'service_logs',
+                entityId: FILTER_UDARA_HISTORY_SYNC_MARKER,
+                summary:
+                  `Sinkronisasi otomatis riwayat ganti Filter Udara: ${appliedFilterUdara.insertedLogs.length} ditambahkan, ${appliedFilterUdara.skippedDuplicateCount} duplikat dilewati, ${appliedFilterUdara.unmatchedPlates.length} belum terdaftar (${appliedFilterUdara.unmatchedPlates.join(', ') || '-'})`.slice(
+                    0,
+                    390
+                  ),
+                timestamp: new Date().toISOString(),
+              };
+              const { id: _filterAuditDocId, ...filterAuditPayload } =
+                filterAuditEntry;
+              await setDoc(
+                doc(db, 'audit_logs', filterAuditId),
+                stripUndefined(filterAuditPayload)
+              ).catch((err) => {
+                console.warn(
+                  'Gagal mencatat audit sinkronisasi riwayat Filter Udara:',
+                  err
+                );
+              });
+              loadedAudit = [filterAuditEntry, ...loadedAudit].slice(0, 1000);
+            }
+          } catch (err) {
+            console.warn(
+              'Sinkronisasi otomatis riwayat ganti Filter Udara gagal:',
+              err
+            );
+            const filterErr = getFriendlyFirestoreErrorMessage(
+              err,
+              'Sebagian data riwayat ganti Filter Udara gagal disinkronkan ke Firestore.'
+            );
+            nextSyncError = nextSyncError
+              ? `${nextSyncError} ${filterErr}`
+              : filterErr;
+          }
+        }
+
+        // Pembersihan otomatis satu kali nilai KM skala meter (>= 5.000.000) menjadi KM (/1000)
+        const METER_CLEANUP_MARKER = 'meter_scale_km_cleanup_20261202_v1';
+        if (resolvedRole === 'Admin') {
+          try {
+            const latestMeterCleanupTs = loadedAudit.find(
+              (a) => a.entityId === METER_CLEANUP_MARKER
+            )?.timestamp;
+            const latestBulkClearTs = loadedAudit.find(
+              (a) => a.entityId === 'bulk_clear'
+            )?.timestamp;
+            const hasMeterCleanup = Boolean(latestMeterCleanupTs);
+            const wasClearedAfterMeterCleanup = Boolean(
+              latestMeterCleanupTs &&
+                latestBulkClearTs &&
+                latestBulkClearTs > latestMeterCleanupTs
+            );
+
+            if (
+              auditFetchSucceeded &&
+              !hasMeterCleanup &&
+              !wasClearedAfterMeterCleanup
+            ) {
+              const cleanupNow = new Date().toISOString();
+              const existingUnitIdSet = new Set(
+                Array.from(allUnitsByIdRef.current.keys())
+              );
+
+              const meterOdosToSoftDelete: OdometerLog[] = [];
+              const fixedOdoReplacements: OdometerLog[] = [];
+              const nextOdoLogs: OdometerLog[] = [];
+
+              loadedOdo.forEach((o) => {
+                if (!o.isDeleted && Number(o.km) >= METER_SCALE_THRESHOLD) {
+                  const deletedOld: OdometerLog = {
+                    ...o,
+                    isDeleted: true,
+                    deletedAt: cleanupNow,
+                    deletedBy: emailLower,
+                  };
+                  meterOdosToSoftDelete.push(deletedOld);
+                  allOdoByIdRef.current.set(deletedOld.id, deletedOld);
+
+                  if (existingUnitIdSet.has(o.unitId)) {
+                    const replacement: OdometerLog = {
+                      id: makeSafeId('odo'),
+                      unitId: o.unitId,
+                      noPol: o.noPol,
+                      km: Math.round(Number(o.km) / 1000),
+                      tanggal: o.tanggal,
+                      sumber: o.sumber,
+                      dicatatOleh: emailLower,
+                      isDeleted: false,
+                      createdAt: o.createdAt || cleanupNow,
+                    };
+                    fixedOdoReplacements.push(replacement);
+                    nextOdoLogs.push(replacement);
+                    allOdoByIdRef.current.set(replacement.id, replacement);
+                  }
+                } else {
+                  nextOdoLogs.push(o);
+                }
+              });
+
+              const updatedServiceLogsForMeter: ServiceLog[] = [];
+              const nextServiceLogs = loadedLogs.map((l) => {
+                if (
+                  !l.isDeleted &&
+                  l.kmSaatServis !== null &&
+                  l.kmSaatServis !== undefined &&
+                  Number(l.kmSaatServis) >= METER_SCALE_THRESHOLD
+                ) {
+                  const updated: ServiceLog = {
+                    ...l,
+                    kmSaatServis: Math.round(Number(l.kmSaatServis) / 1000),
+                    updatedAt: cleanupNow,
+                  };
+                  updatedServiceLogsForMeter.push(updated);
+                  allLogsByIdRef.current.set(updated.id, updated);
+                  return updated;
+                }
+                return l;
+              });
+
+              const updatedUnitsForMeter: FleetUnit[] = [];
+              const nextUnitsList = loadedUnits.map((u) => {
+                if (
+                  !u.isDeleted &&
+                  u.currentKm !== null &&
+                  u.currentKm !== undefined &&
+                  Number(u.currentKm) >= METER_SCALE_THRESHOLD
+                ) {
+                  const updatedUnit: FleetUnit = {
+                    ...u,
+                    currentKm: Math.round(Number(u.currentKm) / 1000),
+                    updatedAt: cleanupNow,
+                    updatedBy: emailLower,
+                  };
+                  updatedUnitsForMeter.push(updatedUnit);
+                  allUnitsByIdRef.current.set(updatedUnit.id, updatedUnit);
+                  return updatedUnit;
+                }
+                return u;
+              });
+
+              if (meterOdosToSoftDelete.length > 0) {
+                for (let i = 0; i < meterOdosToSoftDelete.length; i += 400) {
+                  const chunk = meterOdosToSoftDelete.slice(i, i + 400);
+                  const delBatch = writeBatch(db);
+                  chunk.forEach((oldOdo) => {
+                    delBatch.update(doc(db, 'odometer_logs', oldOdo.id), {
+                      isDeleted: true,
+                      deletedAt: cleanupNow,
+                      deletedBy: emailLower,
+                    });
+                  });
+                  await delBatch
+                    .commit()
+                    .catch((e) =>
+                      handleFirestoreError(
+                        e,
+                        OperationType.UPDATE,
+                        'odometer_logs'
+                      )
+                    );
+                }
+              }
+
+              if (
+                updatedUnitsForMeter.length > 0 ||
+                updatedServiceLogsForMeter.length > 0 ||
+                fixedOdoReplacements.length > 0
+              ) {
+                await writeBatchUnitsAndLogsToFirestore(
+                  updatedUnitsForMeter,
+                  updatedServiceLogsForMeter,
+                  fixedOdoReplacements
+                );
+                loadedUnits = nextUnitsList;
+                loadedLogs = nextServiceLogs;
+                loadedOdo = nextOdoLogs;
+
+                const cleanupNotice = `Pembersihan otomatis nilai meter ke KM: ${fixedOdoReplacements.length} odometer & ${updatedServiceLogsForMeter.length} riwayat servis dikonversi ke KM.`;
+                nextAutoSyncNotice = nextAutoSyncNotice
+                  ? `${nextAutoSyncNotice} ${cleanupNotice}`
+                  : cleanupNotice;
+              }
+
+              const meterAuditId = makeSafeId('audit');
+              const meterAuditEntry: AuditLog = {
+                id: meterAuditId,
+                actorEmail: emailLower,
+                actorUid: firebaseUser.uid,
+                action: 'UPDATE',
+                entityType: 'odometer_logs',
+                entityId: METER_CLEANUP_MARKER,
+                summary:
+                  `Konversi otomatis nilai meter (>= 5 juta) ke KM: ${fixedOdoReplacements.length} odometer, ${updatedServiceLogsForMeter.length} riwayat servis, ${updatedUnitsForMeter.length} unit`.slice(
+                    0,
+                    390
+                  ),
+                timestamp: new Date().toISOString(),
+              };
+              const { id: _meterAuditDocId, ...meterAuditPayload } =
+                meterAuditEntry;
+              await setDoc(
+                doc(db, 'audit_logs', meterAuditId),
+                stripUndefined(meterAuditPayload)
+              ).catch((err) => {
+                console.warn(
+                  'Gagal mencatat audit pembersihan nilai meter:',
+                  err
+                );
+              });
+              loadedAudit = [meterAuditEntry, ...loadedAudit].slice(0, 1000);
+            }
+          } catch (err) {
+            console.warn(
+              'Pembersihan otomatis nilai meter ke KM gagal:',
+              err
+            );
+            const cleanupErr = getFriendlyFirestoreErrorMessage(
+              err,
+              'Sebagian data nilai KM skala meter gagal dikonversi otomatis.'
+            );
+            nextSyncError = nextSyncError
+              ? `${nextSyncError} ${cleanupErr}`
+              : cleanupErr;
+          }
+        }
+
+        // Sinkronisasi otomatis satu kali dataset riwayat Accu terlampir untuk Admin
+        const ACCU_HISTORY_SYNC_MARKER = 'accu_history_sync_20261206_v1';
+        if (resolvedRole === 'Admin') {
+          try {
+            const latestAccuSyncTs = loadedAudit.find(
+              (a) => a.entityId === ACCU_HISTORY_SYNC_MARKER
+            )?.timestamp;
+            const latestBulkClearTs = loadedAudit.find(
+              (a) => a.entityId === 'bulk_clear'
+            )?.timestamp;
+            const hasAccuSync = Boolean(latestAccuSyncTs);
+            const wasClearedAfterAccuSync = Boolean(
+              latestAccuSyncTs &&
+                latestBulkClearTs &&
+                latestBulkClearTs > latestAccuSyncTs
+            );
+
+            if (
+              auditFetchSucceeded &&
+              !hasAccuSync &&
+              !wasClearedAfterAccuSync &&
+              loadedUnits.length > 0
+            ) {
+              const attachedAccuRows = await fetchAttachedAccuDataset();
+              const appliedAccu = applyAccuHistoryLogsToExistingUnits(
+                attachedAccuRows,
+                loadedUnits,
+                loadedTypes,
+                loadedLogs,
+                emailLower,
+                allLogsByIdRef.current
+              );
+
+              if (
+                appliedAccu.updatedUnits.length > 0 ||
+                appliedAccu.insertedLogs.length > 0
+              ) {
+                await writeBatchUnitsAndLogsToFirestore(
+                  appliedAccu.updatedUnits,
+                  appliedAccu.insertedLogs,
+                  []
+                );
+                appliedAccu.updatedUnits.forEach((u) =>
+                  allUnitsByIdRef.current.set(u.id, u)
+                );
+                appliedAccu.insertedLogs.forEach((l) =>
+                  allLogsByIdRef.current.set(l.id, l)
+                );
+                loadedUnits = appliedAccu.nextUnits;
+                loadedLogs = appliedAccu.nextLogs;
+
+                const unmatchedInfo =
+                  appliedAccu.unmatchedPlates.length > 0
+                    ? ` (${appliedAccu.unmatchedPlates.length} nopol belum terdaftar di Master Unit dilewati: ${appliedAccu.unmatchedPlates.join(', ')})`
+                    : '';
+                const accuNotice = `Sinkronisasi riwayat Accu: ${appliedAccu.insertedLogs.length} catatan dicatat (${appliedAccu.updatedUnits.length} unit ditandai 1 accu)${unmatchedInfo}.`;
+                nextAutoSyncNotice = nextAutoSyncNotice
+                  ? `${nextAutoSyncNotice} ${accuNotice}`
+                  : accuNotice;
+              }
+
+              const accuAuditId = makeSafeId('audit');
+              const accuAuditEntry: AuditLog = {
+                id: accuAuditId,
+                actorEmail: emailLower,
+                actorUid: firebaseUser.uid,
+                action: 'IMPORT',
+                entityType: 'service_logs',
+                entityId: ACCU_HISTORY_SYNC_MARKER,
+                summary:
+                  `Sinkronisasi riwayat Accu otomatis: ${appliedAccu.insertedLogs.length} dicatat, ${appliedAccu.updatedUnits.length} unit 1-accu, ${appliedAccu.unmatchedPlates.length} nopol belum terdaftar (${appliedAccu.unmatchedPlates.join(', ')})`.slice(
+                    0,
+                    390
+                  ),
+                timestamp: new Date().toISOString(),
+              };
+              const { id: _accuAuditDocId, ...accuAuditPayload } = accuAuditEntry;
+              await setDoc(
+                doc(db, 'audit_logs', accuAuditId),
+                stripUndefined(accuAuditPayload)
+              ).catch((err) => {
+                console.warn('Gagal mencatat audit sinkronisasi Accu:', err);
+              });
+              loadedAudit = [accuAuditEntry, ...loadedAudit].slice(0, 1000);
+            }
+          } catch (err) {
+            console.warn('Sinkronisasi otomatis riwayat Accu gagal:', err);
+            const accuErr = getFriendlyFirestoreErrorMessage(
+              err,
+              'Sebagian data riwayat Accu belum tersinkronisasi.'
+            );
+            nextSyncError = nextSyncError
+              ? `${nextSyncError} ${accuErr}`
+              : accuErr;
+          }
+        }
+
+        // Pembersihan satu kali: untuk data Accu hasil impor CSV (id imp_*),
+        // simpan hanya tanggal terakhir per posisi (Accu 1 / Accu 2) sebagai baseline aman.
+        const ACCU_LATEST_ONLY_CLEANUP_MARKER =
+          'accu_latest_only_cleanup_20261206_v1';
+        if (resolvedRole === 'Admin') {
+          try {
+            const latestCleanupTs = loadedAudit.find(
+              (a) => a.entityId === ACCU_LATEST_ONLY_CLEANUP_MARKER
+            )?.timestamp;
+            const latestBulkClearTs = loadedAudit.find(
+              (a) => a.entityId === 'bulk_clear'
+            )?.timestamp;
+            const hasCleanup = Boolean(latestCleanupTs);
+            const wasClearedAfterCleanup = Boolean(
+              latestCleanupTs &&
+                latestBulkClearTs &&
+                latestBulkClearTs > latestCleanupTs
+            );
+
+            if (
+              auditFetchSucceeded &&
+              !hasCleanup &&
+              !wasClearedAfterCleanup &&
+              loadedUnits.length > 0
+            ) {
+              const accuType =
+                loadedTypes.find((s) => isAccuService(s)) ||
+                loadedTypes.find((s) => s.id === 'srv_accu');
+
+              let softDeletedCount = 0;
+              let adjustedSlotCount = 0;
+
+              if (accuType) {
+                const importedAccuLogsByUnit = new Map<string, ServiceLog[]>();
+                loadedLogs.forEach((l) => {
+                  if (
+                    !l.isDeleted &&
+                    l.id.startsWith('imp_') &&
+                    l.jenisKegiatan === 'Ganti' &&
+                    (l.serviceTypeId === accuType.id ||
+                      l.serviceTypeName.trim().toLowerCase() === 'accu')
+                  ) {
+                    const list = importedAccuLogsByUnit.get(l.unitId) || [];
+                    list.push(l);
+                    importedAccuLogsByUnit.set(l.unitId, list);
+                  }
+                });
+
+                const cleanupNow = new Date().toISOString();
+                const changedAccuLogs: ServiceLog[] = [];
+
+                importedAccuLogsByUnit.forEach((unitLogs, unitId) => {
+                  const unit = allUnitsByIdRef.current.get(unitId);
+                  const effectiveAccuCount: 1 | 2 =
+                    unit?.accuCount === 1 ? 1 : 2;
+
+                  const sortedAsc = [...unitLogs].sort((a, b) => {
+                    if (a.tanggal !== b.tanggal) {
+                      return a.tanggal.localeCompare(b.tanggal);
+                    }
+                    if ((a.createdAt || '') !== (b.createdAt || '')) {
+                      return (a.createdAt || '').localeCompare(
+                        b.createdAt || ''
+                      );
+                    }
+                    return a.id.localeCompare(b.id);
+                  });
+
+                  let slot1: ServiceLog | null = null;
+                  let slot2: ServiceLog | null = null;
+
+                  sortedAsc.forEach((l) => {
+                    if (effectiveAccuCount === 1) {
+                      slot1 = l;
+                      slot2 = null;
+                    } else if (
+                      l.posisiAccu === 'Keduanya' ||
+                      (!l.posisiAccu && l.qtyAccu === 2)
+                    ) {
+                      slot1 = l;
+                      slot2 = l;
+                    } else if (l.posisiAccu === 'Accu 2') {
+                      slot2 = l;
+                    } else if (l.posisiAccu === 'Accu 1') {
+                      slot1 = l;
+                    } else if (!slot1) {
+                      slot1 = l;
+                    } else if (!slot2) {
+                      slot2 = l;
+                    } else if (slot2.tanggal < slot1.tanggal) {
+                      slot2 = l;
+                    } else {
+                      slot1 = l;
+                    }
+                  });
+
+                  const survivingDesired = new Map<
+                    string,
+                    { posisiAccu: PosisiAccu; qtyAccu: 1 | 2 }
+                  >();
+                  if (effectiveAccuCount === 1) {
+                    if (slot1) {
+                      survivingDesired.set((slot1 as ServiceLog).id, {
+                        posisiAccu: 'Accu 1',
+                        qtyAccu: 1,
+                      });
+                    }
+                  } else if (
+                    slot1 &&
+                    slot2 &&
+                    (slot1 as ServiceLog).id === (slot2 as ServiceLog).id
+                  ) {
+                    survivingDesired.set((slot1 as ServiceLog).id, {
+                      posisiAccu: 'Keduanya',
+                      qtyAccu: 2,
+                    });
+                  } else {
+                    if (slot1) {
+                      survivingDesired.set((slot1 as ServiceLog).id, {
+                        posisiAccu: 'Accu 1',
+                        qtyAccu: 1,
+                      });
+                    }
+                    if (slot2) {
+                      survivingDesired.set((slot2 as ServiceLog).id, {
+                        posisiAccu: 'Accu 2',
+                        qtyAccu: 1,
+                      });
+                    }
+                  }
+
+                  sortedAsc.forEach((l) => {
+                    const desired = survivingDesired.get(l.id);
+                    if (!desired) {
+                      softDeletedCount++;
+                      changedAccuLogs.push({
+                        ...l,
+                        isDeleted: true,
+                        deletedAt: cleanupNow,
+                        deletedBy: emailLower,
+                        updatedAt: cleanupNow,
+                      });
+                    } else if (
+                      l.posisiAccu !== desired.posisiAccu ||
+                      l.qtyAccu !== desired.qtyAccu
+                    ) {
+                      adjustedSlotCount++;
+                      const kondisiTxt = l.kondisiAccu || 'Baru';
+                      const merkTxt = l.merkAccu ? ` · ${l.merkAccu}` : '';
+                      changedAccuLogs.push({
+                        ...l,
+                        posisiAccu: desired.posisiAccu,
+                        qtyAccu: desired.qtyAccu,
+                        catatan: `${desired.qtyAccu} pcs (${desired.posisiAccu}) · ${kondisiTxt}${merkTxt}`.slice(
+                          0,
+                          500
+                        ),
+                        updatedAt: cleanupNow,
+                      });
+                    }
+                  });
+                });
+
+                if (changedAccuLogs.length > 0) {
+                  await writeBatchUnitsAndLogsToFirestore(
+                    [],
+                    changedAccuLogs,
+                    []
+                  );
+                  const changedMap = new Map(
+                    changedAccuLogs.map((l) => [l.id, l])
+                  );
+                  changedAccuLogs.forEach((l) =>
+                    allLogsByIdRef.current.set(l.id, l)
+                  );
+                  loadedLogs = loadedLogs
+                    .map((l) => changedMap.get(l.id) ?? l)
+                    .filter((l) => !l.isDeleted);
+
+                  const cleanupMsg = `Data awal Accu disesuaikan: ${softDeletedCount} riwayat lama disaring, hanya tanggal terakhir per posisi yang dipakai.`;
+                  nextAutoSyncNotice = nextAutoSyncNotice
+                    ? `${nextAutoSyncNotice} ${cleanupMsg}`
+                    : cleanupMsg;
+                }
+              }
+
+              const cleanupAuditId = makeSafeId('audit');
+              const cleanupAuditEntry: AuditLog = {
+                id: cleanupAuditId,
+                actorEmail: emailLower,
+                actorUid: firebaseUser.uid,
+                action: 'UPDATE',
+                entityType: 'service_logs',
+                entityId: ACCU_LATEST_ONLY_CLEANUP_MARKER,
+                summary:
+                  `Penyesuaian baseline Accu ke tanggal terakhir per posisi: ${softDeletedCount} riwayat lama disaring, ${adjustedSlotCount} posisi disesuaikan`.slice(
+                    0,
+                    390
+                  ),
+                timestamp: new Date().toISOString(),
+              };
+              const { id: _cleanupAuditDocId, ...cleanupAuditPayload } =
+                cleanupAuditEntry;
+              await setDoc(
+                doc(db, 'audit_logs', cleanupAuditId),
+                stripUndefined(cleanupAuditPayload)
+              ).catch((err) => {
+                console.warn(
+                  'Gagal mencatat audit penyesuaian baseline Accu:',
+                  err
+                );
+              });
+              loadedAudit = [cleanupAuditEntry, ...loadedAudit].slice(
+                0,
+                1000
+              );
+            }
+          } catch (err) {
+            console.warn('Penyesuaian baseline Accu gagal:', err);
+            const cleanupErr = getFriendlyFirestoreErrorMessage(
+              err,
+              'Sebagian data riwayat Accu lama belum tersaring otomatis.'
+            );
+            nextSyncError = nextSyncError
+              ? `${nextSyncError} ${cleanupErr}`
+              : cleanupErr;
+          }
+        }
+
         setSyncError(nextSyncError);
         if (nextAutoSyncNotice) {
           setLastAutoSyncNotice(nextAutoSyncNotice);
@@ -1934,6 +3316,7 @@ export function FleetProvider({ children }: { children: React.ReactNode }) {
         filterOliIntervalOli: sanitizeFilterOliInterval(
           input.filterOliIntervalOli
         ),
+        accuCount: sanitizeAccuCount(input.accuCount),
         isDeleted: false,
         deletedAt: null,
         deletedBy: null,
@@ -2040,6 +3423,9 @@ export function FleetProvider({ children }: { children: React.ReactNode }) {
                 patch.filterOliIntervalOli
               ),
             }
+          : {}),
+        ...(patch.accuCount !== undefined
+          ? { accuCount: sanitizeAccuCount(patch.accuCount) }
           : {}),
         updatedAt: now,
         updatedBy: actorEmail,
@@ -2358,6 +3744,72 @@ export function FleetProvider({ children }: { children: React.ReactNode }) {
     ]
   );
 
+  const importAccuHistoryLogs = useCallback(
+    async (rows: ParsedImportAccuRow[]) => {
+      assertAdmin();
+      const applied = applyAccuHistoryLogsToExistingUnits(
+        rows,
+        units,
+        serviceTypes,
+        serviceLogs,
+        actorEmail,
+        allLogsByIdRef.current
+      );
+
+      if (
+        storageMode === 'firestore' &&
+        (applied.updatedUnits.length > 0 || applied.insertedLogs.length > 0)
+      ) {
+        await writeBatchUnitsAndLogsToFirestore(
+          applied.updatedUnits,
+          applied.insertedLogs,
+          []
+        );
+      }
+
+      applied.updatedUnits.forEach((u) => allUnitsByIdRef.current.set(u.id, u));
+      applied.insertedLogs.forEach((l) => allLogsByIdRef.current.set(l.id, l));
+
+      if (applied.updatedUnits.length > 0) {
+        setUnits(applied.nextUnits);
+        if (storageMode === 'lokal') {
+          writeLocalJson(STORAGE_KEYS.units, applied.nextUnits);
+        }
+      }
+      if (applied.insertedLogs.length > 0) {
+        setServiceLogs(applied.nextLogs);
+        if (storageMode === 'lokal') {
+          writeLocalJson(STORAGE_KEYS.serviceLogs, applied.nextLogs);
+        }
+      }
+
+      await recordAudit(
+        'IMPORT',
+        'service_logs',
+        'import_accu_history',
+        `Impor riwayat Accu: ${applied.insertedLogs.length} dicatat, ${applied.updatedUnits.length} unit 1-accu, ${applied.skippedDuplicateCount} duplikat, ${applied.unmatchedPlates.length} nopol belum terdaftar`
+      );
+
+      return {
+        insertedCount: applied.insertedLogs.length,
+        skippedDuplicateCount: applied.skippedDuplicateCount,
+        updatedUnitsCount: applied.updatedUnits.length,
+        unmatchedPlates: applied.unmatchedPlates,
+        skippedInvalidCount: applied.skippedInvalidCount,
+      };
+    },
+    [
+      actorEmail,
+      assertAdmin,
+      recordAudit,
+      serviceLogs,
+      serviceTypes,
+      storageMode,
+      units,
+      writeBatchUnitsAndLogsToFirestore,
+    ]
+  );
+
   const importMasterCoolant = useCallback(
     async (rows: ParsedImportMasterCoolantRow[]) => {
       assertAdmin();
@@ -2546,6 +3998,54 @@ export function FleetProvider({ children }: { children: React.ReactNode }) {
     writeBatchUnitsAndLogsToFirestore,
   ]);
 
+  const importOliIntervals = useCallback(
+    async (rows: ParsedImportOliIntervalRow[]) => {
+      assertAdmin();
+      const applied = applyOliIntervalsToExistingUnits(
+        rows,
+        units,
+        serviceTypes,
+        actorEmail
+      );
+
+      if (storageMode === 'firestore' && applied.updatedUnits.length > 0) {
+        await writeBatchUnitsAndLogsToFirestore(applied.updatedUnits, [], []);
+      }
+
+      applied.updatedUnits.forEach((u) => allUnitsByIdRef.current.set(u.id, u));
+      setUnits(applied.nextUnits);
+      if (storageMode === 'lokal') {
+        writeLocalJson(STORAGE_KEYS.units, applied.nextUnits);
+      }
+
+      await recordAudit(
+        'IMPORT',
+        'units',
+        'import_oli_interval',
+        `Impor interval Oli Mesin: ${applied.updatedUnits.length} unit diperbarui, ${applied.unchangedCount} sudah sama, ${applied.unmatchedPlates.length} tidak ditemukan (${applied.unmatchedPlates.join(', ') || '-'})`.slice(
+          0,
+          390
+        )
+      );
+
+      return {
+        updatedCount: applied.updatedUnits.length,
+        unchangedCount: applied.unchangedCount,
+        unmatchedPlates: applied.unmatchedPlates,
+        skippedInvalidCount: applied.skippedInvalidCount,
+      };
+    },
+    [
+      actorEmail,
+      assertAdmin,
+      recordAudit,
+      serviceTypes,
+      storageMode,
+      units,
+      writeBatchUnitsAndLogsToFirestore,
+    ]
+  );
+
   const addServiceType = useCallback(
     async (input: {
       nama: string;
@@ -2656,7 +4156,7 @@ export function FleetProvider({ children }: { children: React.ReactNode }) {
       if (!existing) return;
       if (existing.isCore) {
         throw new Error(
-          'Jenis servis bawaan (Coolant, Oli Mesin & Filter Udara) tidak dapat dihapus.'
+          'Jenis servis bawaan (Coolant, Oli Mesin, Filter Udara & Accu) tidak dapat dihapus.'
         );
       }
       const now = new Date().toISOString();
@@ -2731,16 +4231,39 @@ export function FleetProvider({ children }: { children: React.ReactNode }) {
           : null;
 
       const cleanFilterSolar =
-        input.jenisKegiatan === 'Ganti'
+        isOliMesinService(serviceType) && input.jenisKegiatan === 'Ganti'
           ? sanitizeFilterSolarList(input.filterSolarDiganti)
           : null;
       const cleanFilterOli =
-        input.jenisKegiatan === 'Ganti' && input.filterOliDiganti === true
+        isOliMesinService(serviceType) &&
+        input.jenisKegiatan === 'Ganti' &&
+        input.filterOliDiganti === true
           ? true
           : null;
       const cleanKondisi =
         input.jenisKegiatan === 'Cek/Bersihkan'
           ? sanitizeKondisiTemuan(input.kondisiTemuan)
+          : null;
+      const cleanMerkCairan = isCoolantService(serviceType)
+        ? sanitizeOptionalLabel(input.merkCairan, 80)
+        : null;
+      const isAccu = isAccuService(serviceType);
+      const cleanMerkAccu = isAccu
+        ? sanitizeOptionalLabel(input.merkAccu, 120)
+        : null;
+      const cleanKondisiAccu =
+        isAccu && input.jenisKegiatan === 'Ganti'
+          ? sanitizeKondisiAccu(input.kondisiAccu)
+          : null;
+      const cleanPosisiAccu =
+        isAccu && input.jenisKegiatan === 'Ganti'
+          ? sanitizePosisiAccu(input.posisiAccu)
+          : null;
+      const cleanQtyAccu =
+        isAccu && input.jenisKegiatan === 'Ganti'
+          ? sanitizeQtyAccu(
+              cleanPosisiAccu === 'Keduanya' ? 2 : input.qtyAccu ?? 1
+            )
           : null;
 
       const newLog: ServiceLog = {
@@ -2760,6 +4283,11 @@ export function FleetProvider({ children }: { children: React.ReactNode }) {
         filterOliDiganti: cleanFilterOli,
         filterSolarDiganti: cleanFilterSolar,
         kondisiTemuan: cleanKondisi,
+        merkCairan: cleanMerkCairan,
+        merkAccu: cleanMerkAccu,
+        kondisiAccu: cleanKondisiAccu,
+        posisiAccu: cleanPosisiAccu,
+        qtyAccu: cleanQtyAccu,
         catatan: input.catatan.trim().slice(0, 500),
         dicatatOleh: recorder,
         isDeleted: false,
@@ -2772,22 +4300,39 @@ export function FleetProvider({ children }: { children: React.ReactNode }) {
       const unitUpdatePatch: Partial<FleetUnit> = {};
 
       if (cleanKm !== null && unit.odometerBerfungsi) {
-        createdOdo = {
-          id: makeSafeId('odo'),
-          unitId: unit.id,
-          noPol: unit.noPol.slice(0, 24),
-          km: cleanKm,
-          tanggal: input.tanggal,
-          sumber: 'servis',
-          dicatatOleh: recorder,
-          isDeleted: false,
-          createdAt: now,
-        };
+        const roundedCleanKm = Math.round(cleanKm);
+        let hasSameOdo = false;
+        for (const o of allOdoByIdRef.current.values()) {
+          if (
+            !o.isDeleted &&
+            o.unitId === unit.id &&
+            o.tanggal === input.tanggal &&
+            Math.round(o.km) === roundedCleanKm
+          ) {
+            hasSameOdo = true;
+            break;
+          }
+        }
+
+        if (!hasSameOdo) {
+          createdOdo = {
+            id: makeSafeId('odo'),
+            unitId: unit.id,
+            noPol: unit.noPol.slice(0, 24),
+            km: cleanKm,
+            tanggal: input.tanggal,
+            sumber: 'servis',
+            dicatatOleh: recorder,
+            isDeleted: false,
+            createdAt: now,
+          };
+        }
 
         const shouldUpdateCurrent =
-          unit.currentKmDate === null ||
-          unit.currentKmDate === undefined ||
-          input.tanggal >= unit.currentKmDate;
+          (unit.currentKmDate === null ||
+            unit.currentKmDate === undefined ||
+            input.tanggal >= unit.currentKmDate) &&
+          (unit.currentKm !== cleanKm || unit.currentKmDate !== input.tanggal);
 
         if (shouldUpdateCurrent) {
           unitUpdatePatch.currentKm = cleanKm;
@@ -2896,17 +4441,52 @@ export function FleetProvider({ children }: { children: React.ReactNode }) {
       const unit = units.find((u) => u.id === existing.unitId);
 
       const now = new Date().toISOString();
+      const serviceTypeForExisting = serviceTypes.find(
+        (s) => s.id === existing.serviceTypeId
+      );
+      const isOliLog = serviceTypeForExisting
+        ? isOliMesinService(serviceTypeForExisting)
+        : existing.serviceTypeName.trim().toLowerCase() === 'oli mesin';
+      const isCoolantLog = serviceTypeForExisting
+        ? isCoolantService(serviceTypeForExisting)
+        : existing.serviceTypeName.trim().toLowerCase() === 'coolant';
+      const isAccuLog = serviceTypeForExisting
+        ? isAccuService(serviceTypeForExisting)
+        : existing.serviceTypeName.trim().toLowerCase() === 'accu';
+
       const cleanFilterSolar =
-        input.jenisKegiatan === 'Ganti'
+        isOliLog && input.jenisKegiatan === 'Ganti'
           ? sanitizeFilterSolarList(input.filterSolarDiganti)
           : null;
       const cleanFilterOli =
-        input.jenisKegiatan === 'Ganti' && input.filterOliDiganti === true
+        isOliLog &&
+        input.jenisKegiatan === 'Ganti' &&
+        input.filterOliDiganti === true
           ? true
           : null;
       const cleanKondisi =
         input.jenisKegiatan === 'Cek/Bersihkan'
           ? sanitizeKondisiTemuan(input.kondisiTemuan)
+          : null;
+      const cleanMerkCairan = isCoolantLog
+        ? sanitizeOptionalLabel(input.merkCairan, 80)
+        : null;
+      const cleanMerkAccu = isAccuLog
+        ? sanitizeOptionalLabel(input.merkAccu, 120)
+        : null;
+      const cleanKondisiAccu =
+        isAccuLog && input.jenisKegiatan === 'Ganti'
+          ? sanitizeKondisiAccu(input.kondisiAccu)
+          : null;
+      const cleanPosisiAccu =
+        isAccuLog && input.jenisKegiatan === 'Ganti'
+          ? sanitizePosisiAccu(input.posisiAccu)
+          : null;
+      const cleanQtyAccu =
+        isAccuLog && input.jenisKegiatan === 'Ganti'
+          ? sanitizeQtyAccu(
+              cleanPosisiAccu === 'Keduanya' ? 2 : input.qtyAccu ?? 1
+            )
           : null;
 
       const updatedLog: ServiceLog = {
@@ -2922,7 +4502,12 @@ export function FleetProvider({ children }: { children: React.ReactNode }) {
         filterOliDiganti: cleanFilterOli,
         filterSolarDiganti: cleanFilterSolar,
         kondisiTemuan: cleanKondisi,
-        catatan: input.catatan.trim(),
+        merkCairan: cleanMerkCairan,
+        merkAccu: cleanMerkAccu,
+        kondisiAccu: cleanKondisiAccu,
+        posisiAccu: cleanPosisiAccu,
+        qtyAccu: cleanQtyAccu,
+        catatan: input.catatan.trim().slice(0, 500),
         dicatatOleh: (input.dicatatOleh || '').trim() || existing.dicatatOleh,
         updatedAt: now,
       };
@@ -3005,7 +4590,7 @@ export function FleetProvider({ children }: { children: React.ReactNode }) {
 
       return updatedLog;
     },
-    [actorEmail, assertAdmin, recordAudit, serviceLogs, storageMode, units]
+    [actorEmail, assertAdmin, recordAudit, serviceLogs, serviceTypes, storageMode, units]
   );
 
   const softDeleteServiceLog = useCallback(
@@ -3116,9 +4701,15 @@ export function FleetProvider({ children }: { children: React.ReactNode }) {
         newLogs.push(odo);
 
         const prevUnit = updatedUnitsMap.get(u.id) || u;
+        const prevIsMeterScale =
+          prevUnit.currentKm !== null &&
+          prevUnit.currentKm !== undefined &&
+          prevUnit.currentKm >= METER_SCALE_THRESHOLD &&
+          entry.km < METER_SCALE_THRESHOLD;
         if (
           !prevUnit.currentKmDate ||
-          entry.tanggal >= prevUnit.currentKmDate
+          entry.tanggal >= prevUnit.currentKmDate ||
+          prevIsMeterScale
         ) {
           updatedUnitsMap.set(u.id, {
             ...prevUnit,
@@ -3392,7 +4983,12 @@ export function FleetProvider({ children }: { children: React.ReactNode }) {
             const prevKm = getLatestOdometerForUnit(unit, odometerLogs).km;
             matched++;
 
-            if (prevKm === null || roundedKm > prevKm) {
+            const prevWasMeterScale =
+              prevKm !== null &&
+              prevKm >= METER_SCALE_THRESHOLD &&
+              roundedKm < METER_SCALE_THRESHOLD;
+
+            if (prevKm === null || roundedKm > prevKm || prevWasMeterScale) {
               entriesToSave.push({
                 unitId: unit.id,
                 km: roundedKm,
@@ -3864,7 +5460,12 @@ export function FleetProvider({ children }: { children: React.ReactNode }) {
             const prevKm = getLatestOdometerForUnit(unit, odometerLogs).km;
             matched++;
 
-            if (prevKm === null || roundedKm > prevKm) {
+            const prevWasMeterScale =
+              prevKm !== null &&
+              prevKm >= METER_SCALE_THRESHOLD &&
+              roundedKm < METER_SCALE_THRESHOLD;
+
+            if (prevKm === null || roundedKm > prevKm || prevWasMeterScale) {
               entriesToSave.push({
                 unitId: unit.id,
                 km: roundedKm,
@@ -4595,6 +6196,8 @@ export function FleetProvider({ children }: { children: React.ReactNode }) {
       importServiceLogs,
       importMasterCoolant,
       importAttachedRunningData,
+      importOliIntervals,
+      importAccuHistoryLogs,
       addServiceType,
       updateServiceType,
       softDeleteServiceType,
@@ -4656,6 +6259,8 @@ export function FleetProvider({ children }: { children: React.ReactNode }) {
       importServiceLogs,
       importMasterCoolant,
       importAttachedRunningData,
+      importOliIntervals,
+      importAccuHistoryLogs,
       addServiceType,
       updateServiceType,
       softDeleteServiceType,

@@ -1,5 +1,5 @@
 import * as XLSX from 'xlsx';
-import { JenisCairan, JenisKegiatan } from '../types/fleet';
+import { JenisCairan, JenisKegiatan, KondisiAccu } from '../types/fleet';
 import { normalizeNoPol } from './statusEngine';
 
 export interface ParsedImportUnitRow {
@@ -52,6 +52,27 @@ export interface ParsedImportMasterCoolantRow {
   tglUpdateKm: string;
   rata2KmPerHari: number | null;
   catatan: string;
+  error?: string;
+}
+
+export interface ParsedImportOliIntervalRow {
+  rowNumber: number;
+  no: string;
+  noPol: string;
+  intervalBulan: number | null;
+  intervalKm: number | null;
+  error?: string;
+}
+
+export interface ParsedImportAccuRow {
+  rowNumber: number;
+  tanggal: string;
+  noPol: string;
+  merkAccu: string;
+  kondisiAccu: KondisiAccu;
+  qtyAccu: 1 | 2;
+  satuan: string;
+  detectedAccuCount: 1 | 2;
   error?: string;
 }
 
@@ -619,6 +640,294 @@ export async function fetchAttachedRunningDataset(): Promise<{
   };
 }
 
+export async function fetchAttachedOliIntervalDataset(): Promise<
+  ParsedImportOliIntervalRow[]
+> {
+  const res = await fetch('/assets/aistudio/interval_oli_90e49e31.csv');
+  if (!res.ok) {
+    throw new Error('Berkas CSV interval pergantian oli bawaan tidak ditemukan.');
+  }
+  return parseOliIntervalBuffer(await res.arrayBuffer());
+}
+
+export async function fetchAttachedOliHistoryDataset(): Promise<
+  ParsedImportServiceLogRow[]
+> {
+  const res = await fetch(
+    '/assets/aistudio/05_riwayat_oli_mesin_TERAKHIR_3a7e8c1c.csv'
+  );
+  if (!res.ok) {
+    throw new Error('Berkas CSV riwayat pergantian oli bawaan tidak ditemukan.');
+  }
+  return parseServiceHistoryBuffer(await res.arrayBuffer());
+}
+
+export async function fetchAttachedFilterUdaraHistoryDataset(): Promise<
+  ParsedImportServiceLogRow[]
+> {
+  const res = await fetch(
+    '/assets/aistudio/08_riwayat_filter_udara_TERAKHIR_da4cc22f.csv'
+  );
+  if (!res.ok) {
+    throw new Error('Berkas CSV riwayat Filter Udara bawaan tidak ditemukan.');
+  }
+  return parseServiceHistoryBuffer(await res.arrayBuffer());
+}
+
+export function detectAccuCountFromMerk(merkAccu: string): 1 | 2 {
+  const upper = merkAccu.toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim();
+  if (/\bNS?\s*40\b/.test(upper) || /\bNS?\s*100\b/.test(upper)) {
+    return 1;
+  }
+  return 2;
+}
+
+export function isAccuHistoryBuffer(buffer: ArrayBuffer): boolean {
+  try {
+    const rows = readRowsFromWorkbook(buffer);
+    for (let i = 0; i < Math.min(rows.length, 10); i++) {
+      const normalized = rows[i].map(normalizeHeader);
+      const hasAccuMerkCol = normalized.some(
+        (h) => h === 'MERK ACCU' || h === 'MERK AKI' || h === 'TIPE ACCU'
+      );
+      const hasKondisiAndQty =
+        normalized.some((h) => h === 'KONDISI' || h === 'KONDISI ACCU') &&
+        normalized.some((h) => h === 'QTY' || h === 'JUMLAH');
+      if (hasAccuMerkCol || hasKondisiAndQty) {
+        return true;
+      }
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export function parseAccuHistoryBuffer(
+  buffer: ArrayBuffer
+): ParsedImportAccuRow[] {
+  const rows = readRowsFromWorkbook(buffer);
+  if (rows.length < 2) {
+    throw new Error('File riwayat Accu tidak memiliki baris data.');
+  }
+
+  let headerIdx = -1;
+  for (let i = 0; i < Math.min(rows.length, 10); i++) {
+    const normalized = rows[i].map(normalizeHeader);
+    if (
+      normalized.some((h) => h === 'NOPOL' || h === 'NO POL' || h === 'NOMOR POLISI') &&
+      normalized.some((h) => h === 'TANGGAL' || h === 'TGL')
+    ) {
+      headerIdx = i;
+      break;
+    }
+  }
+
+  if (headerIdx === -1) {
+    throw new Error(
+      'Header wajib "tanggal" dan "nopol" tidak ditemukan pada file riwayat Accu.'
+    );
+  }
+
+  const headers = rows[headerIdx].map(normalizeHeader);
+  const findCol = (aliases: string[]): number =>
+    headers.findIndex((h) => aliases.includes(h));
+
+  const idxTanggal = findCol(['TANGGAL', 'TGL']);
+  const idxNoPol = findCol(['NOPOL', 'NO POL', 'NOMOR POLISI', 'PLAT']);
+  const idxMerk = findCol(['MERK ACCU', 'MERK AKI', 'TIPE ACCU', 'MERK']);
+  const idxKondisi = findCol(['KONDISI', 'KONDISI ACCU', 'STATUS']);
+  const idxQty = findCol(['QTY', 'JUMLAH', 'JML']);
+  const idxSatuan = findCol(['SATUAN', 'UNIT']);
+
+  const result: ParsedImportAccuRow[] = [];
+  for (let r = headerIdx + 1; r < rows.length; r++) {
+    const row = rows[r];
+    if (!row || row.every((cell) => String(cell ?? '').trim() === '')) continue;
+
+    const noPol = normalizeNoPol(String(row[idxNoPol] ?? ''));
+    if (!noPol) continue;
+
+    const tanggal = normalizeExcelDate(row[idxTanggal]);
+    const merkAccu =
+      idxMerk >= 0
+        ? String(row[idxMerk] ?? '').replace(/\s+/g, ' ').trim()
+        : '';
+    const kondisiRaw =
+      idxKondisi >= 0 ? String(row[idxKondisi] ?? '').trim().toLowerCase() : 'baru';
+    let kondisiAccu: KondisiAccu = 'Baru';
+    let kondisiError: string | undefined;
+    if (!kondisiRaw || kondisiRaw === 'baru') {
+      kondisiAccu = 'Baru';
+    } else if (kondisiRaw === 'bekas') {
+      kondisiAccu = 'Bekas';
+    } else {
+      kondisiError = `Kondisi Accu tidak dikenali (${kondisiRaw})`;
+    }
+
+    const rawQty =
+      idxQty >= 0 ? parseOptionalNonNegativeNumber(row[idxQty]) : 1;
+    const qtyRounded = rawQty !== null ? Math.round(rawQty) : 1;
+    const qtyAccu: 1 | 2 = qtyRounded === 2 ? 2 : 1;
+    const satuan =
+      idxSatuan >= 0 ? String(row[idxSatuan] ?? '').trim().toUpperCase() || 'PCS' : 'PCS';
+
+    let error: string | undefined;
+    if (!/^[A-Z0-9 ]+$/.test(noPol)) {
+      error = 'No Pol tidak valid';
+    } else if (!/^\d{4}-\d{2}-\d{2}$/.test(tanggal)) {
+      error = `Format tanggal tidak valid (${tanggal})`;
+    } else if (kondisiError) {
+      error = kondisiError;
+    } else if (qtyRounded !== 1 && qtyRounded !== 2) {
+      error = `Qty Accu harus 1 atau 2 pcs (terbaca: ${qtyRounded})`;
+    }
+
+    result.push({
+      rowNumber: r + 1,
+      tanggal,
+      noPol,
+      merkAccu,
+      kondisiAccu,
+      qtyAccu,
+      satuan,
+      detectedAccuCount: detectAccuCountFromMerk(merkAccu),
+      error,
+    });
+  }
+
+  return result;
+}
+
+export async function fetchAttachedAccuDataset(): Promise<
+  ParsedImportAccuRow[]
+> {
+  const res = await fetch('/assets/aistudio/accu_dbc3ac1e.csv');
+  if (!res.ok) {
+    throw new Error('Berkas CSV riwayat pergantian Accu bawaan tidak ditemukan.');
+  }
+  return parseAccuHistoryBuffer(await res.arrayBuffer());
+}
+
+export function parseOliIntervalBuffer(
+  buffer: ArrayBuffer
+): ParsedImportOliIntervalRow[] {
+  const rows = readRowsFromWorkbook(buffer);
+  if (rows.length < 2) {
+    throw new Error('File interval oli tidak memiliki baris data.');
+  }
+
+  let headerIdx = -1;
+  for (let i = 0; i < Math.min(rows.length, 15); i++) {
+    const normalized = rows[i].map(normalizeHeader);
+    if (
+      normalized.some(
+        (h) => h === 'NO POL' || h === 'NOPOL' || h === 'NOMOR POLISI'
+      )
+    ) {
+      headerIdx = i;
+      break;
+    }
+  }
+
+  if (headerIdx === -1) {
+    throw new Error(
+      'Header kolom "NOPOL" / "NO POL" tidak ditemukan pada file interval oli.'
+    );
+  }
+
+  const headers = rows[headerIdx].map(normalizeHeader);
+  const findCol = (aliases: string[], containsAll?: string[]): number => {
+    const exact = headers.findIndex((h) => aliases.includes(h));
+    if (exact !== -1) return exact;
+    if (containsAll && containsAll.length > 0) {
+      return headers.findIndex((h) => containsAll.every((k) => h.includes(k)));
+    }
+    return -1;
+  };
+
+  const idxNo = findCol(['NO', 'NO URUT']);
+  const idxNoPol = findCol(['NOPOL', 'NO POL', 'NOMOR POLISI', 'PLAT']);
+  const idxBulan = findCol(
+    ['INTERVAL PERGANTIAN BULAN', 'INTERVAL BULAN', 'BULAN', 'BLN'],
+    ['INTERVAL', 'BULAN']
+  );
+  const idxKm = findCol(
+    ['INTERVAL PERGANTIAN KM', 'INTERVAL KM', 'KM'],
+    ['INTERVAL', 'KM']
+  );
+
+  if (idxNoPol === -1 || (idxBulan === -1 && idxKm === -1)) {
+    throw new Error(
+      'Kolom wajib NOPOL dan minimal salah satu kolom Interval Bulan / Interval KM tidak ditemukan.'
+    );
+  }
+
+  const result: ParsedImportOliIntervalRow[] = [];
+  const seenPlates = new Set<string>();
+
+  for (let r = headerIdx + 1; r < rows.length; r++) {
+    const row = rows[r];
+    if (!row || row.every((cell) => String(cell ?? '').trim() === '')) {
+      continue;
+    }
+
+    const rawNoPol = String(row[idxNoPol] ?? '').trim();
+    if (!rawNoPol) continue;
+
+    const noPol = normalizeNoPol(rawNoPol);
+    const no =
+      idxNo >= 0 && String(row[idxNo] ?? '').trim()
+        ? String(row[idxNo] ?? '').trim()
+        : String(result.length + 1);
+
+    const rawBulan = idxBulan >= 0 ? String(row[idxBulan] ?? '').trim() : '';
+    const rawKm = idxKm >= 0 ? String(row[idxKm] ?? '').trim() : '';
+
+    const parsedBulan =
+      idxBulan >= 0 && rawBulan !== ''
+        ? parseOptionalNonNegativeNumber(row[idxBulan])
+        : null;
+    const parsedKm =
+      idxKm >= 0 && rawKm !== ''
+        ? parseOptionalNonNegativeNumber(row[idxKm])
+        : null;
+
+    const intervalBulan =
+      parsedBulan !== null && parsedBulan > 0 ? Math.round(parsedBulan) : null;
+    const intervalKm =
+      parsedKm !== null && parsedKm > 0 ? Math.round(parsedKm) : null;
+
+    let error: string | undefined;
+    if (noPol.length < 2 || !/^[A-Z0-9 ]+$/.test(noPol)) {
+      error = 'No Pol tidak valid';
+    } else if (seenPlates.has(noPol)) {
+      error = 'No Pol duplikat di dalam file';
+    } else if (rawBulan !== '' && (parsedBulan === null || parsedBulan <= 0)) {
+      error = `Interval bulan tidak valid (${rawBulan})`;
+    } else if (rawKm !== '' && (parsedKm === null || parsedKm <= 0)) {
+      error = `Interval KM tidak valid (${rawKm})`;
+    } else if (intervalBulan === null && intervalKm === null) {
+      error = 'Interval Bulan dan Interval KM keduanya kosong';
+    }
+
+    if (!error) {
+      seenPlates.add(noPol);
+    }
+
+    result.push({
+      rowNumber: r + 1,
+      no,
+      noPol,
+      intervalBulan,
+      intervalKm,
+      error,
+    });
+  }
+
+  return result;
+}
+
 export function downloadUnitsImportTemplate(): void {
   const sampleRows = [
     ['NO', 'NO POL', 'SOPIR', 'TYPE', 'MERK/TYPE', 'TAHUN PEMBUATAN'],
@@ -644,4 +953,17 @@ export function downloadUnitsImportTemplate(): void {
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Template_Unit_MMS');
   XLSX.writeFile(wb, 'Template_Impor_Unit_MMS.xlsx');
+}
+
+export function downloadOliIntervalTemplate(): void {
+  const sampleRows = [
+    ['NO', 'NOPOL', 'interval pergantian / bulan', 'Interval pergantian / km'],
+    [1, 'B 9526 FXT', 3, 11000],
+    [2, 'B 9727 FEV', 2, 11000],
+  ];
+  const ws = XLSX.utils.aoa_to_sheet(sampleRows);
+  ws['!cols'] = [{ wch: 6 }, { wch: 16 }, { wch: 28 }, { wch: 26 }];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Template_Interval_Oli');
+  XLSX.writeFile(wb, 'Template_Interval_Oli_MMS.xlsx');
 }

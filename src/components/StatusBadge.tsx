@@ -65,6 +65,14 @@ export const STATUS_META: Record<
     barClass: 'bg-purple-600',
     textClass: 'text-purple-700',
   },
+  'Kendala < 12 Bln': {
+    label: 'Kendala < 12 Bln',
+    boxClass: 'bg-red-50 text-red-700 border border-red-200',
+    cardClass:
+      'bg-red-50/70 hover:bg-red-100/80 border-red-200 text-red-800',
+    barClass: 'bg-red-600',
+    textClass: 'text-red-700',
+  },
 };
 
 export function StatusBadge({

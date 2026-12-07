@@ -12,6 +12,7 @@ import {
   daysBetweenIso,
   evaluateUnitLeak,
   evaluateUnitService,
+  formatTanggalId,
   sortEvaluationsForPriorityList,
   todayIso,
 } from './statusEngine';
@@ -45,6 +46,11 @@ export interface HistoryExportRow {
   kegiatan: string;
   yangDitambahkan: string;
   liter: number | null;
+  merkCoolant: string;
+  merkAccu: string;
+  kondisiAccu: string;
+  posisiAccu: string;
+  qtyAccu: number | null;
   filterOli: string;
   filterSolar: string;
   kondisiTemuan: string;
@@ -126,6 +132,7 @@ export function buildStatusUnitExportRows(params: {
     focusedServiceId?: string;
     onlyDoubleOverdue?: boolean;
     onlyCurigaBocor?: boolean;
+    onlyAccuPremature?: boolean;
     unitAktifMode?: 'aktif' | 'semua' | 'nonaktif';
   };
 }): StatusExportRow[] {
@@ -182,6 +189,22 @@ export function buildStatusUnitExportRows(params: {
     }
   }
 
+  let accuPrematureIds = new Set<string>();
+  if (f?.onlyAccuPremature) {
+    const accuSvc = params.serviceTypes.find(
+      (s) =>
+        !s.isDeleted &&
+        (s.slug === 'accu' || s.nama.trim().toLowerCase() === 'accu')
+    );
+    if (accuSvc) {
+      accuPrematureIds = new Set(
+        (evalsByService.get(accuSvc.id) || [])
+          .filter((e) => e.accuSummary?.hasCurrentPremature)
+          .map((e) => e.unit.id)
+      );
+    }
+  }
+
   const q = (f?.searchPol || '').trim().toUpperCase();
   const rows: StatusExportRow[] = [];
 
@@ -202,6 +225,9 @@ export function buildStatusUnitExportRows(params: {
         return;
       }
       if (f?.onlyDoubleOverdue && !doubleOverdueIds.has(ev.unit.id)) {
+        return;
+      }
+      if (f?.onlyAccuPremature && !accuPrematureIds.has(ev.unit.id)) {
         return;
       }
       const leak = leakMap.get(ev.unit.id);
@@ -227,10 +253,12 @@ export function buildStatusUnitExportRows(params: {
         sisaKm = Math.round(lastGantiKm + ev.intervalKmDipakai - ev.kmSaatIni);
       }
 
-      const nearestDue = earliestIsoDate(
-        ev.jatuhTempoTanggal,
-        ev.estimasiJatuhTempoKmTanggal
-      );
+      const nearestDue = ev.accuSummary
+        ? null
+        : earliestIsoDate(
+            ev.jatuhTempoTanggal,
+            ev.estimasiJatuhTempoKmTanggal
+          );
 
       let sisaHari: number | null = null;
       if (nearestDue) {
@@ -242,9 +270,44 @@ export function buildStatusUnitExportRows(params: {
       if (ev.kondisiFilterUdara) {
         flags.push(`Cek Filter: ${ev.kondisiFilterUdara}`);
       }
+      if (ev.accuSummary) {
+        const minBulan = ev.intervalBulanDipakai ?? 12;
+        const slotSummary = ev.accuSummary.slots
+          .map((s) => {
+            if (!s.lastDate) return `${s.slotLabel}: Belum`;
+            const ageNote =
+              s.elapsedMonths !== null
+                ? ` (${s.elapsedMonths} bln${
+                    s.elapsedMonths >= minBulan && !s.prematureOnCurrent
+                      ? ' · Awet'
+                      : ''
+                  })`
+                : '';
+            return `${s.slotLabel}: ${formatTanggalId(s.lastDate)}${ageNote}`;
+          })
+          .join(' · ');
+        if (slotSummary) flags.push(slotSummary);
+        if (ev.accuSummary.hasCurrentPremature && ev.accuSummary.latestPrematureEvent) {
+          flags.push(
+            `Kendala: Ganti < 12 Bln (${ev.accuSummary.latestPrematureEvent.slotLabel}, ${ev.accuSummary.latestPrematureEvent.elapsedMonths} bln)`
+          );
+        }
+      }
       if (leak?.isCurigaBocor) {
         flags.push(`Curiga Bocor (${leak.recentTambahCount}x)`);
       }
+
+      const pemicuText = ev.accuSummary
+        ? ev.accuSummary.hasCurrentPremature
+          ? 'Kendala Kelistrikan'
+          : ev.accuSummary.dominantSlot?.elapsedMonths !== null &&
+              ev.accuSummary.dominantSlot?.elapsedMonths !== undefined
+            ? ev.accuSummary.dominantSlot.elapsedMonths >=
+              (ev.intervalBulanDipakai ?? 12)
+              ? `Awet (${ev.accuSummary.dominantSlot.elapsedMonths} bln)`
+              : `Pantau (${ev.accuSummary.dominantSlot.elapsedMonths} bln)`
+            : ''
+        : ev.pemicu || '';
 
       rows.push({
         noPol: ev.unit.noPol,
@@ -253,7 +316,7 @@ export function buildStatusUnitExportRows(params: {
         jenisServis: ev.serviceType.nama,
         status: ev.status,
         pctTerpakai: ev.pctTerpakai,
-        pemicu: ev.pemicu || '',
+        pemicu: pemicuText,
         sisaKm,
         sisaHari,
         tanggalGantiTerakhir: lastGantiTanggal,
@@ -297,6 +360,11 @@ export function buildServiceHistoryExportRows(params: {
       kegiatan: l.jenisKegiatan,
       yangDitambahkan: l.itemDitambahkan || '',
       liter: l.jumlahLiter ?? null,
+      merkCoolant: l.merkCairan || '',
+      merkAccu: l.merkAccu || '',
+      kondisiAccu: l.kondisiAccu || '',
+      posisiAccu: l.posisiAccu || '',
+      qtyAccu: l.qtyAccu ?? null,
       filterOli: l.filterOliDiganti ? 'Diganti' : '',
       filterSolar:
         l.filterSolarDiganti && l.filterSolarDiganti.length > 0
@@ -468,6 +536,11 @@ export async function generateServiceHistoryExcelBuffer(
     'Kegiatan',
     'Yang Ditambahkan',
     'Liter',
+    'Merk Coolant',
+    'Merk Accu',
+    'Kondisi Accu',
+    'Posisi Accu',
+    'Qty Accu (Pcs)',
     'Filter Oli',
     'Filter Solar',
     'Kondisi Temuan',
@@ -487,6 +560,11 @@ export async function generateServiceHistoryExcelBuffer(
       r.kegiatan,
       r.yangDitambahkan,
       r.liter,
+      r.merkCoolant,
+      r.merkAccu,
+      r.kondisiAccu,
+      r.posisiAccu,
+      r.qtyAccu,
       r.filterOli,
       r.filterSolar,
       r.kondisiTemuan,
@@ -507,7 +585,11 @@ export async function generateServiceHistoryExcelBuffer(
     if (typeof literCell.value === 'number') {
       literCell.numFmt = '0.0';
     }
-    const createdCell = excelRow.getCell(13);
+    const qtyCell = excelRow.getCell(12);
+    if (typeof qtyCell.value === 'number') {
+      qtyCell.numFmt = '#,##0';
+    }
+    const createdCell = excelRow.getCell(18);
     if (createdCell.value instanceof Date) {
       createdCell.numFmt = 'yyyy-mm-dd hh:mm';
     }
@@ -515,7 +597,7 @@ export async function generateServiceHistoryExcelBuffer(
 
   styleHeaderAndViews(sheet, headers.length);
   autoFitWorksheetColumns(sheet, headers, [
-    14, 16, 14, 12, 14, 18, 10, 12, 22, 16, 30, 24, 19,
+    14, 16, 14, 12, 14, 18, 10, 18, 22, 14, 14, 14, 12, 22, 16, 30, 24, 19,
   ]);
 
   return workbook.xlsx.writeBuffer();
@@ -607,6 +689,11 @@ export async function exportServiceHistoryFile(params: {
     'Kegiatan',
     'Yang Ditambahkan',
     'Liter',
+    'Merk Coolant',
+    'Merk Accu',
+    'Kondisi Accu',
+    'Posisi Accu',
+    'Qty Accu (Pcs)',
     'Filter Oli',
     'Filter Solar',
     'Kondisi Temuan',
@@ -623,6 +710,11 @@ export async function exportServiceHistoryFile(params: {
     r.kegiatan,
     r.yangDitambahkan,
     r.liter !== null ? String(r.liter) : '',
+    r.merkCoolant,
+    r.merkAccu,
+    r.kondisiAccu,
+    r.posisiAccu,
+    r.qtyAccu !== null ? String(r.qtyAccu) : '',
     r.filterOli,
     r.filterSolar,
     r.kondisiTemuan,

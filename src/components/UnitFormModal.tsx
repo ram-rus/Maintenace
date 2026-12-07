@@ -10,6 +10,7 @@ import {
 } from '../types/fleet';
 import {
   getAllAvailableUnitTypes,
+  getUnitAccuCount,
   getUnitFilterOliInterval,
   getUnitFilterSolarList,
   normalizeNoPol,
@@ -46,6 +47,7 @@ export function UnitFormModal({
     ...FILTER_SOLAR_OPTIONS,
   ]);
   const [filterOliIntervalOli, setFilterOliIntervalOli] = useState<1 | 2>(2);
+  const [accuCount, setAccuCount] = useState<1 | 2>(2);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -75,6 +77,7 @@ export function UnitFormModal({
       setInitialKm('');
       setFilterSolarList(getUnitFilterSolarList(editingUnit));
       setFilterOliIntervalOli(getUnitFilterOliInterval(editingUnit));
+      setAccuCount(getUnitAccuCount(editingUnit));
     } else {
       setNoPol('');
       setSopir('');
@@ -92,6 +95,7 @@ export function UnitFormModal({
       setInitialKm('');
       setFilterSolarList([...FILTER_SOLAR_OPTIONS]);
       setFilterOliIntervalOli(2);
+      setAccuCount(2);
     }
   }, [open, editingUnit]);
 
@@ -194,6 +198,7 @@ export function UnitFormModal({
           rata2KmPerHari: rata2Num,
           filterSolarList,
           filterOliIntervalOli,
+          accuCount,
         });
       } else {
         await addUnit({
@@ -213,6 +218,7 @@ export function UnitFormModal({
           initialKmDate: kmNum !== null ? todayIso() : null,
           filterSolarList,
           filterOliIntervalOli,
+          accuCount,
         });
       }
       onClose();
@@ -512,6 +518,43 @@ export function UnitFormModal({
                   Setiap 2x Ganti Oli
                 </button>
               </div>
+            </div>
+          </div>
+
+          {/* Jumlah Accu Terpasang */}
+          <div className="space-y-2 p-3.5 rounded-lg bg-slate-50 border border-slate-200">
+            <div>
+              <div className="text-sm font-medium text-slate-800">
+                Jumlah Accu Terpasang
+              </div>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Seri NS70 / N120 memakai 2 accu (Accu 1 &amp; Accu 2 dipantau
+                terpisah). Seri N100 / NS40 memakai 1 accu.
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setAccuCount(2)}
+                className={`min-h-[44px] px-3 py-2 text-xs font-semibold rounded-lg border transition-colors ${
+                  accuCount === 2
+                    ? 'bg-slate-900 text-white border-slate-900'
+                    : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                }`}
+              >
+                2 Accu (NS70 / N120)
+              </button>
+              <button
+                type="button"
+                onClick={() => setAccuCount(1)}
+                className={`min-h-[44px] px-3 py-2 text-xs font-semibold rounded-lg border transition-colors ${
+                  accuCount === 1
+                    ? 'bg-slate-900 text-white border-slate-900'
+                    : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                }`}
+              >
+                1 Accu (N100 / NS40)
+              </button>
             </div>
           </div>
 
